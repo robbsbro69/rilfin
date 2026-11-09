@@ -1,0 +1,14 @@
+/build/
+/result
+/result-*
+/.direnv/
+/.cache/
+compile_commands.json
+*.user
+*.swp
+
+__pycache__/
+*.pyc
+AGENTS.md
+PLAN.md
+MILESTONE-*.md

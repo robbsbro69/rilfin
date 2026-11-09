@@ -1,0 +1,130 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVariantMap>
+
+class ConfigStore : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString serverUrl READ serverUrl NOTIFY serverUrlChanged)
+    Q_PROPERTY(QString userName READ userName NOTIFY userNameChanged)
+    Q_PROPERTY(bool hasSession READ hasSession NOTIFY sessionChanged)
+    Q_PROPERTY(QString preferredAudioLanguage READ preferredAudioLanguage WRITE setPreferredAudioLanguage NOTIFY preferredAudioLanguageChanged)
+    Q_PROPERTY(QString preferredSubtitleLanguage READ preferredSubtitleLanguage WRITE setPreferredSubtitleLanguage NOTIFY preferredSubtitleLanguageChanged)
+    Q_PROPERTY(int imageCacheLimitMb READ imageCacheLimitMb WRITE setImageCacheLimitMb NOTIFY imageCacheLimitMbChanged)
+    Q_PROPERTY(bool showInMediaControls READ showInMediaControls WRITE setShowInMediaControls NOTIFY showInMediaControlsChanged)
+    Q_PROPERTY(QStringList hiddenLibraryIds READ hiddenLibraryIds NOTIFY libraryPreferencesChanged)
+    Q_PROPERTY(QStringList libraryOrderIds READ libraryOrderIds NOTIFY libraryPreferencesChanged)
+    Q_PROPERTY(QVariantMap libraryIcons READ libraryIcons NOTIFY libraryPreferencesChanged)
+    Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor WRITE setAccentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int interfaceScale READ interfaceScale WRITE setInterfaceScale NOTIFY appearanceChanged)
+    Q_PROPERTY(QString posterSize READ posterSize WRITE setPosterSize NOTIFY appearanceChanged)
+    Q_PROPERTY(QString cornerStyle READ cornerStyle WRITE setCornerStyle NOTIFY appearanceChanged)
+    Q_PROPERTY(bool showTitlesUnderPosters READ showTitlesUnderPosters WRITE setShowTitlesUnderPosters NOTIFY appearanceChanged)
+    Q_PROPERTY(bool homeHeroAutoRotate READ homeHeroAutoRotate WRITE setHomeHeroAutoRotate NOTIFY appearanceChanged)
+    Q_PROPERTY(QString backdropDimming READ backdropDimming WRITE setBackdropDimming NOTIFY appearanceChanged)
+    Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY appearanceChanged)
+    Q_PROPERTY(QString scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY appearanceChanged)
+
+public:
+    explicit ConfigStore(QObject *parent = nullptr);
+
+    QString configFilePath() const;
+
+    QString serverUrl() const;
+    void setServerUrl(const QString &serverUrl);
+
+    QString userId() const;
+    QString userName() const;
+    QString deviceId() const;
+    QString accessToken() const;
+    bool hasSession() const;
+
+    QString preferredAudioLanguage() const;
+    void setPreferredAudioLanguage(const QString &language);
+    QString preferredSubtitleLanguage() const;
+    void setPreferredSubtitleLanguage(const QString &language);
+    int imageCacheLimitMb() const;
+    void setImageCacheLimitMb(int megabytes);
+    bool showInMediaControls() const;
+    void setShowInMediaControls(bool show);
+
+    QStringList hiddenLibraryIds() const;
+    void setHiddenLibraryIds(const QStringList &ids);
+    QStringList libraryOrderIds() const;
+    void setLibraryOrderIds(const QStringList &ids);
+    QVariantMap libraryIcons() const;
+    QString libraryIcon(const QString &libraryId) const;
+    void setLibraryIcon(const QString &libraryId, const QString &iconName);
+
+    QString theme() const;
+    void setTheme(const QString &theme);
+    QString accentColor() const;
+    void setAccentColor(const QString &accent);
+    int interfaceScale() const;
+    void setInterfaceScale(int scale);
+    QString posterSize() const;
+    void setPosterSize(const QString &size);
+    QString cornerStyle() const;
+    void setCornerStyle(const QString &style);
+    bool showTitlesUnderPosters() const;
+    void setShowTitlesUnderPosters(bool show);
+    bool homeHeroAutoRotate() const;
+    void setHomeHeroAutoRotate(bool rotate);
+    QString backdropDimming() const;
+    void setBackdropDimming(const QString &dimming);
+    bool reduceMotion() const;
+    void setReduceMotion(bool reduce);
+    QString scrollSpeed() const;
+    void setScrollSpeed(const QString &speed);
+    void resetAppearance();
+
+    QString ensureDeviceId();
+    void setSession(const QString &userId, const QString &userName, const QString &accessToken);
+    void clearSession();
+
+    bool save(QString *errorMessage = nullptr);
+
+signals:
+    void serverUrlChanged();
+    void userNameChanged();
+    void sessionChanged();
+    void preferredAudioLanguageChanged();
+    void preferredSubtitleLanguageChanged();
+    void imageCacheLimitMbChanged();
+    void showInMediaControlsChanged();
+    void libraryPreferencesChanged();
+    void appearanceChanged();
+
+private:
+    void load();
+    void apply(const QJsonObject &object);
+
+    QString m_configPath;
+    QString m_serverUrl = QStringLiteral("http://localhost:8096");
+    QString m_userId;
+    QString m_userName;
+    QString m_deviceId;
+    QString m_accessToken;
+    QString m_preferredAudioLanguage;
+    QString m_preferredSubtitleLanguage;
+    int m_imageCacheLimitMb = 512;
+    bool m_showInMediaControls = true;
+    QStringList m_hiddenLibraryIds;
+    QStringList m_libraryOrderIds;
+    QVariantMap m_libraryIcons;
+    QString m_theme = QStringLiteral("midnight");
+    QString m_accentColor = QStringLiteral("ice");
+    int m_interfaceScale = 100;
+    QString m_posterSize = QStringLiteral("medium");
+    QString m_cornerStyle = QStringLiteral("rounded");
+    bool m_showTitlesUnderPosters = true;
+    bool m_homeHeroAutoRotate = true;
+    QString m_backdropDimming = QStringLiteral("normal");
+    bool m_reduceMotion = false;
+    QString m_scrollSpeed = QStringLiteral("normal");
+};

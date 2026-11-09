@@ -1,0 +1,1025 @@
+#include "testcontrol.h"
+
+#include "backend.h"
+#include "core/authmanager.h"
+#include "core/playbackcontroller.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QHash>
+#include <QHoverEvent>
+#include <QInputMethodEvent>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QKeyEvent>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QMouseEvent>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QScreen>
+#include <QStandardPaths>
+#include <QTimer>
+
+#include <cstdio>
+#include <utility>
+
+namespace {
+
+QString resolveSocketPath()
+{
+    QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (runtime.isEmpty() || !QDir::isAbsolutePath(runtime)) {
+        runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    }
+    if (runtime.isEmpty()) {
+        runtime = QDir::tempPath();
+    }
+    return QDir(runtime).filePath(
+        QStringLiteral("reel-test-%1.sock").arg(QCoreApplication::applicationPid()));
+}
+
+int keyForName(const QString &name)
+{
+    static const QHash<QString, int> keys{
+        { QStringLiteral("Space"), Qt::Key_Space },
+        { QStringLiteral("Left"), Qt::Key_Left },
+        { QStringLiteral("Right"), Qt::Key_Right },
+        { QStringLiteral("Up"), Qt::Key_Up },
+        { QStringLiteral("Down"), Qt::Key_Down },
+        { QStringLiteral("Return"), Qt::Key_Return },
+        { QStringLiteral("Enter"), Qt::Key_Enter },
+        { QStringLiteral("Escape"), Qt::Key_Escape },
+        { QStringLiteral("Esc"), Qt::Key_Escape },
+        { QStringLiteral("Tab"), Qt::Key_Tab },
+        { QStringLiteral("Backspace"), Qt::Key_Backspace },
+        { QStringLiteral("Delete"), Qt::Key_Delete },
+        { QStringLiteral("Home"), Qt::Key_Home },
+        { QStringLiteral("End"), Qt::Key_End },
+        { QStringLiteral("PageUp"), Qt::Key_PageUp },
+        { QStringLiteral("PageDown"), Qt::Key_PageDown },
+        { QStringLiteral("Question"), Qt::Key_Question },
+        { QStringLiteral("Slash"), Qt::Key_Slash },
+    };
+
+    QString normalized = name.trimmed();
+    if (normalized.startsWith(QStringLiteral("Key_"))) {
+        normalized = normalized.mid(4);
+    }
+    if (normalized.startsWith(QStringLiteral("Qt.Key_"))) {
+        normalized = normalized.mid(7);
+    }
+    if (keys.contains(normalized)) {
+        return keys.value(normalized);
+    }
+    if (normalized.size() == 1) {
+        const QChar ch = normalized.at(0).toUpper();
+        if (ch.isLetterOrNumber()) {
+            return ch.unicode();
+        }
+    }
+    bool ok = false;
+    const int numeric = normalized.toInt(&ok);
+    if (ok) {
+        return numeric;
+    }
+    return 0;
+}
+
+QString keyText(int key, const QString &name)
+{
+    if (key == Qt::Key_Space) {
+        return QStringLiteral(" ");
+    }
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        return QStringLiteral("\r");
+    }
+    if (key >= Qt::Key_A && key <= Qt::Key_Z) {
+        return QString(QChar(key)).toLower();
+    }
+    if (key >= Qt::Key_0 && key <= Qt::Key_9) {
+        return QString(QChar(key));
+    }
+    return name.size() == 1 ? name.toLower() : QString();
+}
+
+QJsonObject keyEventReply(int key, const QString &name, bool sent)
+{
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), sent);
+    reply.insert(QStringLiteral("key"), name);
+    reply.insert(QStringLiteral("code"), key);
+    return reply;
+}
+
+QString focusDescription(QQuickWindow *window)
+{
+    QObject *focus = window ? window->activeFocusItem() : nullptr;
+    if (!focus) {
+        focus = QGuiApplication::focusObject();
+    }
+    if (!focus) {
+        return QString();
+    }
+    QString description = QString::fromLatin1(focus->metaObject()->className());
+    if (auto *item = qobject_cast<QQuickItem *>(focus)) {
+        if (!item->objectName().isEmpty()) {
+            description = item->objectName() + QStringLiteral(" (") + description + QLatin1Char(')');
+        }
+        const QVariant text = item->property("text");
+        if (text.isValid() && !text.toString().isEmpty()) {
+            QString preview = text.toString();
+            if (preview.size() > 48) {
+                preview = preview.left(48) + QStringLiteral("…");
+            }
+            description += QStringLiteral(" text=\"") + preview + QLatin1Char('"');
+        }
+    }
+    return description;
+}
+
+QJsonObject memoryObject()
+{
+    QJsonObject memory;
+    QFile status(QStringLiteral("/proc/self/status"));
+    if (status.open(QIODevice::ReadOnly)) {
+        const QByteArray contents = status.readAll();
+        const QRegularExpression expression(QStringLiteral("^VmRSS:\\s*(\\d+) kB"),
+                                            QRegularExpression::MultilineOption);
+        const QRegularExpressionMatch match = expression.match(QString::fromLatin1(contents));
+        if (match.hasMatch()) {
+            memory.insert(QStringLiteral("rssKb"), match.captured(1).toLongLong());
+        }
+    }
+    QFile rollup(QStringLiteral("/proc/self/smaps_rollup"));
+    if (rollup.open(QIODevice::ReadOnly)) {
+        const QByteArray contents = rollup.readAll();
+        const QRegularExpression expression(QStringLiteral("^Pss:\\s*(\\d+) kB"),
+                                            QRegularExpression::MultilineOption);
+        const QRegularExpressionMatch match = expression.match(QString::fromLatin1(contents));
+        if (match.hasMatch()) {
+            memory.insert(QStringLiteral("pssKb"), match.captured(1).toLongLong());
+        }
+    }
+    return memory;
+}
+
+QJsonArray tracksToJson(const QVariantList &tracks)
+{
+    return QJsonArray::fromVariantList(tracks);
+}
+
+} // namespace
+
+TestControl::TestControl(QQmlApplicationEngine *engine, Backend *backend, QObject *parent)
+    : QObject(parent)
+    , m_engine(engine)
+    , m_backend(backend)
+{
+    start();
+}
+
+TestControl::~TestControl()
+{
+    if (m_server) {
+        m_server->close();
+        QFile::remove(m_server->fullServerName());
+    }
+}
+
+bool TestControl::enabled()
+{
+    const QString value = qEnvironmentVariable("REEL_TEST_CONTROL").trimmed().toLower();
+    return !value.isEmpty() && value != QStringLiteral("0") && value != QStringLiteral("false")
+        && value != QStringLiteral("no");
+}
+
+QString TestControl::socketPath()
+{
+    return resolveSocketPath();
+}
+
+void TestControl::start()
+{
+    if (!m_engine || m_engine->rootObjects().isEmpty()) {
+        return;
+    }
+    m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
+    if (!m_window) {
+        return;
+    }
+    m_window->setObjectName(QStringLiteral("mainWindow"));
+
+    m_frameClock.start();
+    connect(m_window, &QQuickWindow::frameSwapped, this, [this] {
+        m_frameTimes.append(m_frameClock.nsecsElapsed());
+        if (m_frameTimes.size() > 20000) {
+            m_frameTimes.remove(0, m_frameTimes.size() - 20000);
+        }
+    });
+
+    const QString path = socketPath();
+    QLocalServer::removeServer(path);
+    m_server = new QLocalServer(this);
+    if (!m_server->listen(path)) {
+        qWarning().noquote() << "Test control could not listen on" << path
+                             << m_server->errorString();
+        return;
+    }
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    connect(m_server, &QLocalServer::newConnection, this, [this] {
+        while (QLocalSocket *socket = m_server->nextPendingConnection()) {
+            handleConnection(socket);
+        }
+    });
+    qInfo().noquote() << "Test control listening on" << path;
+}
+
+void TestControl::handleConnection(QLocalSocket *socket)
+{
+    auto *buffer = new QByteArray;
+    connect(socket, &QLocalSocket::disconnected, socket, &QLocalSocket::deleteLater);
+    connect(socket, &QLocalSocket::destroyed, this, [buffer] { delete buffer; });
+    connect(socket, &QLocalSocket::readyRead, this, [this, socket, buffer] {
+        buffer->append(socket->readAll());
+        int newline = buffer->indexOf('\n');
+        while (newline >= 0) {
+            const QByteArray line = buffer->left(newline);
+            buffer->remove(0, newline + 1);
+            handleCommand(socket, QString::fromUtf8(line).trimmed());
+            newline = buffer->indexOf('\n');
+        }
+    });
+}
+
+void TestControl::handleCommand(QLocalSocket *socket, const QString &line)
+{
+    if (line.isEmpty()) {
+        return;
+    }
+
+    QJsonObject reply;
+    const QString command = line.section(QLatin1Char(' '), 0, 0);
+    const QString argument = line.section(QLatin1Char(' '), 1).trimmed();
+
+    if (command == QStringLiteral("key")) {
+        reply = keyCommand(argument);
+    } else if (command == QStringLiteral("text")) {
+        reply = textCommand(argument);
+    } else if (command == QStringLiteral("click")) {
+        reply = clickCommand(argument);
+    } else if (command == QStringLiteral("hover")) {
+        reply = hoverCommand(argument);
+    } else if (command == QStringLiteral("pointer")) {
+        reply = pointerCommand(argument);
+    } else if (command == QStringLiteral("screenshot")) {
+        reply = screenshotCommand(argument);
+    } else if (command == QStringLiteral("state")) {
+        reply = stateObject();
+        reply.insert(QStringLiteral("ok"), true);
+    } else if (command == QStringLiteral("resize")) {
+        const QStringList parts = argument.split(QRegularExpression(QStringLiteral("\\s+")),
+                                                 Qt::SkipEmptyParts);
+        bool widthOk = false;
+        bool heightOk = false;
+        const int width = parts.value(0).toInt(&widthOk);
+        const int height = parts.value(1).toInt(&heightOk);
+        reply = widthOk && heightOk ? resizeCommand(width, height) : QJsonObject{
+            { QStringLiteral("ok"), false },
+            { QStringLiteral("error"), QStringLiteral("resize needs width and height") },
+        };
+    } else if (command == QStringLiteral("wheel")) {
+        const QStringList parts = argument.split(QRegularExpression(QStringLiteral("\\s+")),
+                                                 Qt::SkipEmptyParts);
+        bool dxOk = false;
+        bool dyOk = false;
+        const int dx = parts.value(0).toInt(&dxOk);
+        const int dy = parts.value(1).toInt(&dyOk);
+        const int count = parts.size() >= 3 ? qMax(1, parts.value(2).toInt()) : 1;
+        reply = dxOk && dyOk ? wheelCommand(dx, dy, count) : QJsonObject{
+            { QStringLiteral("ok"), false },
+            { QStringLiteral("error"), QStringLiteral("wheel needs dx and dy") },
+        };
+    } else if (command == QStringLiteral("frameStats")) {
+        bool secondsOk = false;
+        const int seconds = argument.isEmpty() ? 5 : argument.toInt(&secondsOk);
+        reply = frameStatsCommand(argument.isEmpty() ? 5 : (secondsOk ? seconds : 5));
+    } else if (command == QStringLiteral("render")) {
+        const int count = argument.isEmpty() ? 1 : qMax(1, argument.toInt());
+        reply = renderCommand(count);
+    } else if (command == QStringLiteral("frameStatsReset")) {
+        reply = resetFrameStatsCommand();
+    } else if (command == QStringLiteral("framePump")) {
+        const QString value = argument.trimmed().toLower();
+        const bool enabled = value.isEmpty() || value == QStringLiteral("1")
+            || value == QStringLiteral("on") || value == QStringLiteral("true");
+        reply = framePumpCommand(enabled);
+    } else if (command == QStringLiteral("logout")) {
+        reply = logoutCommand();
+    } else {
+        reply.insert(QStringLiteral("ok"), false);
+        reply.insert(QStringLiteral("error"), QStringLiteral("unknown command"));
+    }
+
+    sendReply(socket, reply);
+}
+
+void TestControl::sendReply(QLocalSocket *socket, const QJsonObject &reply)
+{
+    QByteArray payload = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+    payload.append('\n');
+    socket->write(payload);
+    socket->flush();
+}
+
+QQuickWindow *TestControl::window() const
+{
+    return m_window;
+}
+
+QQuickItem *TestControl::findItemRecursive(QQuickItem *parent, const QString &objectName)
+{
+    if (!parent) {
+        return nullptr;
+    }
+    if (parent->objectName() == objectName) {
+        return parent;
+    }
+    for (QQuickItem *child : parent->childItems()) {
+        if (QQuickItem *match = findItemRecursive(child, objectName)) {
+            return match;
+        }
+    }
+    return nullptr;
+}
+
+QQuickItem *TestControl::findItem(const QString &objectName) const
+{
+    QQuickWindow *win = window();
+    if (!win || objectName.isEmpty()) {
+        return nullptr;
+    }
+    if (QQuickItem *content = win->contentItem()) {
+        return findItemRecursive(content, objectName);
+    }
+    return nullptr;
+}
+
+QJsonObject TestControl::keyCommand(const QString &keyName)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    const int key = keyForName(keyName);
+    if (key == 0) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("unknown key") } };
+    }
+    const QString text = keyText(key, keyName);
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, text);
+    QCoreApplication::sendEvent(win, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, text);
+    QCoreApplication::sendEvent(win, &release);
+    return keyEventReply(key, keyName, true);
+}
+
+QJsonObject TestControl::textCommand(const QString &text)
+{
+    QObject *focus = window() ? window()->activeFocusItem() : nullptr;
+    if (!focus) {
+        focus = QGuiApplication::focusObject();
+    }
+    if (!focus) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("nothing has focus") } };
+    }
+    QInputMethodEvent event;
+    event.setCommitString(text);
+    QCoreApplication::sendEvent(focus, &event);
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("text"), text);
+    return reply;
+}
+
+QJsonObject TestControl::clickCommand(const QString &objectName)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    if (!win->isExposed()) {
+        (void)win->grabWindow();
+    }
+    QQuickItem *item = findItem(objectName);
+    if (!item) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("item not found") } };
+    }
+    const QPointF scenePoint = item->mapToScene(
+        QPointF(item->width() / 2.0, item->height() / 2.0));
+    const QPointF globalPoint = win->mapToGlobal(scenePoint.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, scenePoint, globalPoint, Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(win, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, scenePoint, globalPoint, Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(win, &release);
+    QHoverEvent leaveEvent(QEvent::HoverLeave, QPointF(-1, -1), globalPoint, QPointF(0, 0));
+    QCoreApplication::sendEvent(item, &leaveEvent);
+    for (QQuickItem *child : item->childItems()) {
+        QCoreApplication::sendEvent(child, &leaveEvent);
+    }
+
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("item"), objectName);
+    reply.insert(QStringLiteral("x"), scenePoint.x());
+    reply.insert(QStringLiteral("y"), scenePoint.y());
+    return reply;
+}
+
+QJsonObject TestControl::hoverCommand(const QString &objectName)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    if (!win->isExposed()) {
+        (void)win->grabWindow();
+    }
+    QQuickItem *item = findItem(objectName);
+    if (!item) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("item not found") } };
+    }
+    const QPointF scenePoint = item->mapToScene(
+        QPointF(item->width() / 2.0, item->height() / 2.0));
+    const QPointF globalPoint = win->mapToGlobal(scenePoint.toPoint());
+    QMouseEvent move(QEvent::MouseMove, scenePoint, globalPoint, Qt::NoButton,
+                     Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(win, &move);
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("item"), objectName);
+    reply.insert(QStringLiteral("x"), scenePoint.x());
+    reply.insert(QStringLiteral("y"), scenePoint.y());
+    return reply;
+}
+
+QJsonObject TestControl::pointerCommand(const QString &argument)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    const QStringList parts = argument.split(QRegularExpression(QStringLiteral("\\s+")),
+                                             Qt::SkipEmptyParts);
+    const QString action = parts.value(0).toLower();
+    const QString objectName = parts.value(1);
+    bool xOk = true;
+    bool yOk = true;
+    const double xFraction = parts.size() >= 3 ? parts.value(2).toDouble(&xOk) : 0.5;
+    const double yFraction = parts.size() >= 4 ? parts.value(3).toDouble(&yOk) : 0.5;
+    if (objectName.isEmpty() || !xOk || !yOk) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"),
+                   QStringLiteral("pointer needs <action> <item> <x 0..1> <y 0..1>") } };
+    }
+    QQuickItem *item = findItem(objectName);
+    if (!item) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("item not found") } };
+    }
+    if (!win->isExposed()) {
+        (void)win->grabWindow();
+    }
+    const double clampedX = qBound(0.0, xFraction, 1.0);
+    const double clampedY = qBound(0.0, yFraction, 1.0);
+    const QPointF scenePoint = item->mapToScene(
+        QPointF(item->width() * clampedX, item->height() * clampedY));
+    const QPointF globalPoint = win->mapToGlobal(scenePoint.toPoint());
+
+    if (action == QStringLiteral("leave")) {
+        QHoverEvent leaveEvent(QEvent::HoverLeave, QPointF(-1, -1), globalPoint,
+                               QPointF(0, 0));
+        QCoreApplication::sendEvent(item, &leaveEvent);
+        for (QQuickItem *child : item->childItems()) {
+            QCoreApplication::sendEvent(child, &leaveEvent);
+        }
+    } else if (action == QStringLiteral("hover")) {
+        QMouseEvent move(QEvent::MouseMove, scenePoint, globalPoint, Qt::NoButton,
+                         Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win, &move);
+    } else if (action == QStringLiteral("press")) {
+        QMouseEvent press(QEvent::MouseButtonPress, scenePoint, globalPoint,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win, &press);
+    } else if (action == QStringLiteral("move")) {
+        QMouseEvent move(QEvent::MouseMove, scenePoint, globalPoint, Qt::LeftButton,
+                         Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win, &move);
+    } else if (action == QStringLiteral("release")) {
+        QMouseEvent release(QEvent::MouseButtonRelease, scenePoint, globalPoint,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win, &release);
+    } else {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("unknown pointer action") } };
+    }
+
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("action"), action);
+    reply.insert(QStringLiteral("item"), objectName);
+    reply.insert(QStringLiteral("x"), scenePoint.x());
+    reply.insert(QStringLiteral("y"), scenePoint.y());
+    return reply;
+}
+
+QJsonObject TestControl::screenshotCommand(const QString &path)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    const QFileInfo info(path);
+    if (!info.absoluteDir().exists() && !QDir().mkpath(info.absolutePath())) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("could not create directory") } };
+    }
+    const QImage image = win->grabWindow();
+    if (image.isNull() || !image.save(path, "PNG")) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("grab failed") } };
+    }
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("path"), path);
+    reply.insert(QStringLiteral("width"), image.width());
+    reply.insert(QStringLiteral("height"), image.height());
+    return reply;
+}
+
+QJsonObject TestControl::resizeCommand(int width, int height)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    win->resize(qMax(1, width), qMax(1, height));
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("width"), win->width());
+    reply.insert(QStringLiteral("height"), win->height());
+    return reply;
+}
+
+QJsonObject TestControl::wheelCommand(int dx, int dy, int count)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    const QPointF scenePoint(win->width() / 2.0, win->height() / 2.0);
+    const QPointF globalPoint = win->mapToGlobal(scenePoint.toPoint());
+    // Some handlers only receive wheel events once the window knows the
+    // pointer position, which matters while the test window is unfocused.
+    QMouseEvent move(QEvent::MouseMove, scenePoint, globalPoint, Qt::NoButton,
+                     Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(win, &move);
+    for (int i = 0; i < qMax(1, count); ++i) {
+        QWheelEvent event(scenePoint, globalPoint, QPoint(), QPoint(dx * 120, dy * 120),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(win, &event);
+    }
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("dx"), dx);
+    reply.insert(QStringLiteral("dy"), dy);
+    reply.insert(QStringLiteral("count"), qMax(1, count));
+    return reply;
+}
+
+QJsonObject TestControl::frameStatsCommand(int seconds)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    const qint64 windowNanos = qMax<qint64>(1, seconds) * 1000000000LL;
+    const qint64 now = m_frameClock.isValid() ? m_frameClock.nsecsElapsed() : 0;
+    const qint64 threshold = now - windowNanos;
+
+    QVector<qint64> times;
+    times.reserve(m_frameTimes.size());
+    for (qint64 time : std::as_const(m_frameTimes)) {
+        if (time >= threshold) {
+            times.append(time);
+        }
+    }
+
+    qint64 worst = 0;
+    for (int i = 1; i < times.size(); ++i) {
+        worst = qMax(worst, times.at(i) - times.at(i - 1));
+    }
+    const double average = times.size() > 1
+        ? static_cast<double>(times.last() - times.first())
+            / static_cast<double>(times.size() - 1) / 1000000.0
+        : 0.0;
+    const double refresh = win->screen() ? win->screen()->refreshRate() : 0.0;
+
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("seconds"), qMax(1, seconds));
+    reply.insert(QStringLiteral("frames"), times.size());
+    reply.insert(QStringLiteral("averageMs"), average);
+    reply.insert(QStringLiteral("worstMs"), static_cast<double>(worst) / 1000000.0);
+    reply.insert(QStringLiteral("refreshHz"), refresh);
+    reply.insert(QStringLiteral("intervalMs"), refresh > 0.0 ? 1000.0 / refresh : 0.0);
+    return reply;
+}
+
+QJsonObject TestControl::renderCommand(int count)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    for (int i = 0; i < qMax(1, count); ++i) {
+        win->update();
+    }
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("count"), qMax(1, count));
+    return reply;
+}
+
+QJsonObject TestControl::resetFrameStatsCommand()
+{
+    m_frameTimes.clear();
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    return reply;
+}
+
+QJsonObject TestControl::framePumpCommand(bool enabled)
+{
+    QQuickWindow *win = window();
+    if (!win) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no window") } };
+    }
+    if (!m_framePump) {
+        m_framePump = new QTimer(this);
+        m_framePump->setTimerType(Qt::PreciseTimer);
+        m_framePump->setInterval(16);
+        connect(m_framePump, &QTimer::timeout, win, [win] { win->update(); });
+    }
+    if (enabled) {
+        m_framePump->start();
+    } else {
+        m_framePump->stop();
+    }
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("enabled"), enabled);
+    return reply;
+}
+
+QJsonObject TestControl::logoutCommand()
+{
+    if (!m_backend) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no backend") } };
+    }
+    AuthManager *auth = m_backend->auth();
+    if (!auth->isAuthenticated()) {
+        QJsonObject reply;
+        reply.insert(QStringLiteral("ok"), true);
+        reply.insert(QStringLiteral("alreadySignedOut"), true);
+        return reply;
+    }
+
+    QEventLoop loop;
+    QTimer timer;
+    timer.setSingleShot(true);
+    bool timedOut = false;
+    QObject::connect(&timer, &QTimer::timeout, &loop, [&timedOut, &loop] {
+        timedOut = true;
+        loop.quit();
+    });
+    QObject::connect(auth, &AuthManager::logoutFinished, &loop, &QEventLoop::quit);
+    auth->logout();
+    if (auth->isAuthenticated()) {
+        timer.start(6000);
+        loop.exec();
+    }
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), !timedOut);
+    reply.insert(QStringLiteral("signedOut"), !auth->isAuthenticated());
+    return reply;
+}
+
+QJsonObject TestControl::stateObject() const
+{
+    QJsonObject state;
+    QQuickWindow *win = window();
+    if (!win) {
+        state.insert(QStringLiteral("ok"), false);
+        state.insert(QStringLiteral("error"), QStringLiteral("no window"));
+        return state;
+    }
+
+    state.insert(QStringLiteral("screen"), win->property("activeSection").toString());
+    state.insert(QStringLiteral("detailVisible"), win->property("detailVisible").toBool());
+    state.insert(QStringLiteral("personVisible"), win->property("personVisible").toBool());
+    state.insert(QStringLiteral("focus"), focusDescription(win));
+    state.insert(QStringLiteral("width"), win->width());
+    state.insert(QStringLiteral("height"), win->height());
+    state.insert(QStringLiteral("visible"), win->isVisible());
+    state.insert(QStringLiteral("exposed"), win->isExposed());
+    state.insert(QStringLiteral("windowActive"), win->isActive());
+    state.insert(QStringLiteral("activeFocusItem"),
+                 win->activeFocusItem()
+                     ? QString::fromLatin1(win->activeFocusItem()->metaObject()->className())
+                     : QString());
+    state.insert(QStringLiteral("memory"), memoryObject());
+
+    if (QQuickItem *homeFlick = findItem(QStringLiteral("homeFlickable"))) {
+        QJsonObject scroll;
+        scroll.insert(QStringLiteral("contentY"), homeFlick->property("contentY").toDouble());
+        scroll.insert(QStringLiteral("contentHeight"),
+                      homeFlick->property("contentHeight").toDouble());
+        scroll.insert(QStringLiteral("height"), homeFlick->height());
+        state.insert(QStringLiteral("homeScroll"), scroll);
+    }
+    if (QQuickItem *homeScreenItem = findItem(QStringLiteral("homeScreen"))) {
+        state.insert(QStringLiteral("homeFocusRow"),
+                     homeScreenItem->property("focusRow").toInt());
+        state.insert(QStringLiteral("homeFocusIndex"),
+                     homeScreenItem->property("focusIndex").toInt());
+    }
+    if (QQuickItem *homeContent = findItem(QStringLiteral("homeContentScope"))) {
+        state.insert(QStringLiteral("homeFocusActive"),
+                     homeContent->property("activeFocus").toBool());
+    }
+    if (QQuickItem *grid = findItem(QStringLiteral("mediaGridView"))) {
+        QJsonObject scroll;
+        scroll.insert(QStringLiteral("contentY"), grid->property("contentY").toDouble());
+        scroll.insert(QStringLiteral("contentHeight"),
+                      grid->property("contentHeight").toDouble());
+        scroll.insert(QStringLiteral("height"), grid->height());
+        state.insert(QStringLiteral("gridScroll"), scroll);
+    }
+
+    QQuickItem *overlay = findItem(QStringLiteral("playerOverlay"));
+    state.insert(QStringLiteral("playerOverlayPresent"), overlay != nullptr);
+    if (overlay) {
+        state.insert(QStringLiteral("playerMenuAudio"),
+                     overlay->property("audioMenuOpen").toBool());
+        state.insert(QStringLiteral("playerMenuSubtitle"),
+                     overlay->property("subtitleMenuOpen").toBool());
+        state.insert(QStringLiteral("playerControlsVisible"),
+                     overlay->property("controlsVisible").toBool());
+        state.insert(QStringLiteral("playerHelpVisible"),
+                     overlay->property("helpVisible").toBool());
+        state.insert(QStringLiteral("playerStatsVisible"),
+                     overlay->property("statsVisible").toBool());
+    } else {
+        state.insert(QStringLiteral("playerMenuAudio"), false);
+        state.insert(QStringLiteral("playerMenuSubtitle"), false);
+        state.insert(QStringLiteral("playerControlsVisible"), false);
+        state.insert(QStringLiteral("playerHelpVisible"), false);
+        state.insert(QStringLiteral("playerStatsVisible"), false);
+    }
+
+    if (QQuickItem *seekBar = findItem(QStringLiteral("seekBar"))) {
+        QJsonObject bar;
+        bar.insert(QStringLiteral("fraction"), seekBar->property("fraction").toDouble());
+        bar.insert(QStringLiteral("fillFraction"),
+                   seekBar->property("fillFraction").toDouble());
+        bar.insert(QStringLiteral("previewFraction"),
+                   seekBar->property("previewFraction").toDouble());
+        bar.insert(QStringLiteral("hovering"), seekBar->property("hovering").toBool());
+        bar.insert(QStringLiteral("scrubbing"), seekBar->property("scrubbing").toBool());
+        state.insert(QStringLiteral("seekBar"), bar);
+    }
+
+    if (m_backend) {
+        PlaybackController *player = m_backend->player();
+        QJsonObject playback;
+        playback.insert(QStringLiteral("active"), player->isActive());
+        playback.insert(QStringLiteral("loading"), player->isLoading());
+        playback.insert(QStringLiteral("paused"), player->isPaused());
+        playback.insert(QStringLiteral("position"), player->position());
+        playback.insert(QStringLiteral("duration"), player->duration());
+        playback.insert(QStringLiteral("hwdec"), player->hwdec());
+        playback.insert(QStringLiteral("videoCodec"), player->videoCodec());
+        playback.insert(QStringLiteral("audioCodec"), player->audioCodec());
+        playback.insert(QStringLiteral("videoWidth"), player->videoWidth());
+        playback.insert(QStringLiteral("videoHeight"), player->videoHeight());
+        playback.insert(QStringLiteral("droppedFrames"), player->droppedFrames());
+        playback.insert(QStringLiteral("title"), player->title());
+        playback.insert(QStringLiteral("badge"), player->badge());
+        playback.insert(QStringLiteral("error"), player->errorMessage());
+        playback.insert(QStringLiteral("upNextVisible"), player->isUpNextVisible());
+        playback.insert(QStringLiteral("skipButtonVisible"), player->isSkipButtonVisible());
+        playback.insert(QStringLiteral("skipLabel"), player->skipLabel());
+        playback.insert(QStringLiteral("segmentCount"), player->segmentCount());
+        playback.insert(QStringLiteral("trickplayAvailable"), player->isTrickplayAvailable());
+        playback.insert(QStringLiteral("trickplayInfo"),
+                        QJsonObject::fromVariantMap(player->trickplayInfo()));
+        playback.insert(QStringLiteral("audioTrackIndex"), player->audioTrackIndex());
+        playback.insert(QStringLiteral("subtitleTrackIndex"), player->subtitleTrackIndex());
+        playback.insert(QStringLiteral("audioTracks"), tracksToJson(player->audioTracks()));
+        playback.insert(QStringLiteral("subtitleTracks"),
+                        tracksToJson(player->subtitleTracks()));
+        state.insert(QStringLiteral("player"), playback);
+
+        QJsonObject account;
+        account.insert(QStringLiteral("authenticated"), m_backend->auth()->isAuthenticated());
+        account.insert(QStringLiteral("busy"), m_backend->auth()->isBusy());
+        account.insert(QStringLiteral("userName"), m_backend->auth()->userName());
+        account.insert(QStringLiteral("serverUrl"), m_backend->auth()->serverUrl());
+        account.insert(QStringLiteral("errorCode"), m_backend->auth()->errorCode());
+        account.insert(QStringLiteral("errorMessage"), m_backend->auth()->errorMessage());
+        state.insert(QStringLiteral("auth"), account);
+
+        QJsonArray libraries;
+        for (const QVariant &value : m_backend->home()->libraries()) {
+            libraries.append(QJsonObject::fromVariantMap(value.toMap()));
+        }
+        state.insert(QStringLiteral("libraries"), libraries);
+        QJsonArray allLibraries;
+        for (const QVariant &value : m_backend->home()->allLibraries()) {
+            allLibraries.append(QJsonObject::fromVariantMap(value.toMap()));
+        }
+        state.insert(QStringLiteral("allLibraries"), allLibraries);
+        state.insert(QStringLiteral("hiddenLibraries"),
+                     QJsonArray::fromStringList(m_backend->home()->hiddenLibraryIds()));
+        QJsonObject libraryIcons;
+        for (const QVariant &value : m_backend->home()->allLibraries()) {
+            const QVariantMap lib = value.toMap();
+            libraryIcons.insert(lib.value(QStringLiteral("id")).toString(),
+                                lib.value(QStringLiteral("iconKind")).toString());
+        }
+        state.insert(QStringLiteral("libraryIcons"), libraryIcons);
+
+        state.insert(QStringLiteral("favoritesCount"),
+                     m_backend->home()->favorites()->count());
+        const QVariantMap hero = m_backend->home()->hero();
+        state.insert(QStringLiteral("heroItemId"),
+                     hero.value(QStringLiteral("itemId")).toString());
+        state.insert(QStringLiteral("heroTitle"),
+                     hero.value(QStringLiteral("title")).toString());
+        state.insert(QStringLiteral("heroItemCount"),
+                     m_backend->home()->heroItems().size());
+        if (QQuickItem *homeItem = findItem(QStringLiteral("homeScreen"))) {
+            state.insert(QStringLiteral("heroIndex"),
+                         homeItem->property("heroIndex").toInt());
+        }
+
+        const QVariantMap detail = m_backend->detail()->item();
+        state.insert(QStringLiteral("detailItemId"),
+                     detail.value(QStringLiteral("id")).toString());
+        state.insert(QStringLiteral("detailTitle"),
+                     detail.value(QStringLiteral("name")).toString());
+        state.insert(QStringLiteral("detailPlayLabel"),
+                     m_backend->detail()->playLabel());
+        state.insert(QStringLiteral("detailFavorite"),
+                     m_backend->detail()->isFavorite());
+        state.insert(QStringLiteral("detailError"),
+                     m_backend->detail()->errorMessage());
+        const QVariantList cast = m_backend->detail()->item()
+            .value(QStringLiteral("cast")).toList();
+        QJsonArray castState;
+        for (const QVariant &value : cast) {
+            castState.append(QJsonObject::fromVariantMap(value.toMap()));
+        }
+        state.insert(QStringLiteral("detailCast"), castState);
+        state.insert(QStringLiteral("detailSimilarCount"),
+                     m_backend->detail()->similar()->count());
+        state.insert(QStringLiteral("detailSeasonCount"),
+                     m_backend->detail()->seasons().size());
+        state.insert(QStringLiteral("detailEpisodeCount"),
+                     m_backend->detail()->episodes()->count());
+        state.insert(QStringLiteral("detailPlayRemaining"),
+                     m_backend->detail()->playRemaining());
+        state.insert(QStringLiteral("detailPlayProgress"),
+                     m_backend->detail()->playProgress());
+        state.insert(QStringLiteral("detailTrailer"),
+                     !m_backend->detail()->trailerUrl().isEmpty());
+        if (QQuickItem *detailScreen = findItem(QStringLiteral("detailScreen"))) {
+            state.insert(QStringLiteral("detailResumeDialog"),
+                         detailScreen->property("resumeDialogOpen").toBool());
+        }
+        state.insert(QStringLiteral("detailType"),
+                     m_backend->detail()->item().value(QStringLiteral("type")).toString());
+        const QVariantMap person = m_backend->person()->person();
+        state.insert(QStringLiteral("personId"),
+                     person.value(QStringLiteral("id")).toString());
+        state.insert(QStringLiteral("personName"),
+                     person.value(QStringLiteral("name")).toString());
+        state.insert(QStringLiteral("personTitlesCount"),
+                     m_backend->person()->titles()->count());
+        state.insert(QStringLiteral("personLoading"),
+                     m_backend->person()->isLoading());
+        state.insert(QStringLiteral("personError"),
+                     m_backend->person()->errorMessage());
+
+        QJsonObject libraryState;
+        libraryState.insert(QStringLiteral("id"),
+                            m_backend->library()->libraryId());
+        libraryState.insert(QStringLiteral("name"),
+                            m_backend->library()->libraryName());
+        libraryState.insert(QStringLiteral("collectionType"),
+                            m_backend->library()->collectionType());
+        libraryState.insert(QStringLiteral("sort"), m_backend->library()->sort());
+        libraryState.insert(QStringLiteral("sortDescending"),
+                            m_backend->library()->sortDescending());
+        libraryState.insert(QStringLiteral("filter"), m_backend->library()->filter());
+        libraryState.insert(QStringLiteral("totalCount"),
+                            m_backend->library()->totalCount());
+        libraryState.insert(QStringLiteral("itemCount"),
+                            m_backend->library()->items()->count());
+        QJsonArray itemIds;
+        for (int i = 0; i < m_backend->library()->items()->count(); ++i) {
+            itemIds.append(m_backend->library()->items()->itemIdAt(i));
+        }
+        libraryState.insert(QStringLiteral("itemIds"), itemIds);
+        libraryState.insert(QStringLiteral("error"),
+                            m_backend->library()->errorMessage());
+        state.insert(QStringLiteral("library"), libraryState);
+
+        QJsonObject searchState;
+        searchState.insert(QStringLiteral("query"), m_backend->search()->query());
+        searchState.insert(QStringLiteral("resultCount"),
+                           m_backend->search()->resultCount());
+        searchState.insert(QStringLiteral("empty"), m_backend->search()->isEmpty());
+        searchState.insert(QStringLiteral("error"),
+                           m_backend->search()->errorMessage());
+        state.insert(QStringLiteral("search"), searchState);
+
+        QJsonObject settingsState;
+        settingsState.insert(QStringLiteral("imageCacheLimitMb"),
+                             m_backend->settings()->imageCacheLimitMb());
+        settingsState.insert(QStringLiteral("imageCacheSizeMb"),
+                             m_backend->settings()->imageCacheSizeMb());
+        settingsState.insert(QStringLiteral("preferredAudioLanguage"),
+                             m_backend->settings()->preferredAudioLanguage());
+        settingsState.insert(QStringLiteral("preferredSubtitleLanguage"),
+                             m_backend->settings()->preferredSubtitleLanguage());
+        settingsState.insert(QStringLiteral("showInMediaControls"),
+                             m_backend->settings()->showInMediaControls());
+        settingsState.insert(QStringLiteral("theme"),
+                             m_backend->settings()->theme());
+        settingsState.insert(QStringLiteral("accentColor"),
+                             m_backend->settings()->accentColor());
+        settingsState.insert(QStringLiteral("interfaceScale"),
+                             m_backend->settings()->interfaceScale());
+        settingsState.insert(QStringLiteral("posterSize"),
+                             m_backend->settings()->posterSize());
+        settingsState.insert(QStringLiteral("cornerStyle"),
+                             m_backend->settings()->cornerStyle());
+        settingsState.insert(QStringLiteral("showTitlesUnderPosters"),
+                             m_backend->settings()->showTitlesUnderPosters());
+        settingsState.insert(QStringLiteral("homeHeroAutoRotate"),
+                             m_backend->settings()->homeHeroAutoRotate());
+        settingsState.insert(QStringLiteral("backdropDimming"),
+                             m_backend->settings()->backdropDimming());
+        settingsState.insert(QStringLiteral("reduceMotion"),
+                             m_backend->settings()->reduceMotion());
+        settingsState.insert(QStringLiteral("scrollSpeed"),
+                             m_backend->settings()->scrollSpeed());
+        settingsState.insert(QStringLiteral("scrollSpeedMultiplier"),
+                             m_backend->settings()->scrollSpeedMultiplier());
+        state.insert(QStringLiteral("settings"), settingsState);
+        QJsonObject themeObj = QJsonObject::fromVariantMap(m_backend->settings()->palette());
+        themeObj.insert(QStringLiteral("interfaceScale"), m_backend->settings()->interfaceScale());
+        themeObj.insert(QStringLiteral("posterSize"), m_backend->settings()->posterSize());
+        themeObj.insert(QStringLiteral("cornerStyle"), m_backend->settings()->cornerStyle());
+        themeObj.insert(QStringLiteral("windowColor"), win->color().name(QColor::HexRgb).toUpper());
+        state.insert(QStringLiteral("theme"), themeObj);
+    }
+
+    state.insert(QStringLiteral("ok"), true);
+    return state;
+}

@@ -1,0 +1,1755 @@
+#include "playbackcontroller.h"
+
+#include "apiclient.h"
+#include "configstore.h"
+#include "player/mpvitem.h"
+
+#include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QTimer>
+#include <QUrl>
+#include <QUrlQuery>
+
+#include <algorithm>
+
+namespace {
+
+constexpr qint64 ticksPerSecond = 10000000;
+
+qint64 secondsToTicks(double seconds)
+{
+    return static_cast<qint64>(qMax(0.0, seconds) * ticksPerSecond);
+}
+
+QString apiError(const ApiClient::Response &response, const QString &fallback)
+{
+    switch (response.error) {
+    case ApiClient::Error::Network:
+    case ApiClient::Error::Timeout:
+        return QStringLiteral("Can't reach the Jellyfin server.");
+    case ApiClient::Error::Unauthorized:
+        return QStringLiteral("Your session expired. Sign in again.");
+    case ApiClient::Error::NotFound:
+        return QStringLiteral("This item is no longer available.");
+    case ApiClient::Error::InvalidResponse:
+        return QStringLiteral("The server sent an unexpected response.");
+    case ApiClient::Error::Server:
+    case ApiClient::Error::None:
+        break;
+    }
+    return response.message.isEmpty() ? fallback : response.message;
+}
+
+bool forceStream()
+{
+    const QString value = qEnvironmentVariable("REEL_FORCE_STREAM").trimmed().toLower();
+    return !value.isEmpty() && value != QStringLiteral("0")
+        && value != QStringLiteral("false") && value != QStringLiteral("no");
+}
+
+QString subtitleFormat(const QString &codec)
+{
+    const QString normalized = codec.trimmed().toLower();
+    if (normalized == QStringLiteral("subrip") || normalized == QStringLiteral("mov_text")
+        || normalized == QStringLiteral("tx3g")) {
+        return QStringLiteral("srt");
+    }
+    if (normalized == QStringLiteral("ssa")) {
+        return QStringLiteral("ass");
+    }
+    if (normalized == QStringLiteral("webvtt")) {
+        return QStringLiteral("vtt");
+    }
+    return normalized.isEmpty() ? QStringLiteral("srt") : normalized;
+}
+
+} // namespace
+
+PlaybackController::PlaybackController(ConfigStore *config, ApiClient *api, QObject *parent)
+    : QObject(parent)
+    , m_config(config)
+    , m_api(api)
+    , m_progressTimer(new QTimer(this))
+    , m_upNextTimer(new QTimer(this))
+{
+    Q_ASSERT(m_config);
+    Q_ASSERT(m_api);
+
+    m_progressTimer->setInterval(10000);
+    connect(m_progressTimer, &QTimer::timeout, this, [this] { reportProgress(); });
+
+    m_upNextTimer->setInterval(1000);
+    connect(m_upNextTimer, &QTimer::timeout, this, [this] {
+        if (!isUpNextVisible()) {
+            m_upNextTimer->stop();
+            return;
+        }
+        const int remaining = m_upNextSeconds - 1;
+        setUpNextSeconds(remaining);
+        if (remaining <= 0) {
+            m_upNextTimer->stop();
+            const QString next = m_nextEpisodeId;
+            clearUpNext();
+            if (!next.isEmpty()) {
+                play(next, 0);
+            }
+        }
+    });
+}
+
+PlaybackController::~PlaybackController()
+{
+    if (m_active) {
+        reportStopped();
+    }
+}
+
+bool PlaybackController::isActive() const
+{
+    return m_active;
+}
+
+bool PlaybackController::isLoading() const
+{
+    return m_loading;
+}
+
+bool PlaybackController::isPaused() const
+{
+    return m_paused;
+}
+
+double PlaybackController::position() const
+{
+    return m_position;
+}
+
+double PlaybackController::duration() const
+{
+    return m_duration;
+}
+
+int PlaybackController::volume() const
+{
+    return m_volume;
+}
+
+bool PlaybackController::isMuted() const
+{
+    return m_muted;
+}
+
+QString PlaybackController::title() const
+{
+    return m_title;
+}
+
+QString PlaybackController::subtitle() const
+{
+    return m_subtitle;
+}
+
+QString PlaybackController::badge() const
+{
+    return m_badge;
+}
+
+QString PlaybackController::errorMessage() const
+{
+    return m_errorMessage;
+}
+
+QVariantList PlaybackController::audioTracks() const
+{
+    return m_audioTracks;
+}
+
+QVariantList PlaybackController::subtitleTracks() const
+{
+    return m_subtitleTracks;
+}
+
+int PlaybackController::audioTrackIndex() const
+{
+    return m_audioTrackIndex;
+}
+
+int PlaybackController::subtitleTrackIndex() const
+{
+    return m_subtitleTrackIndex;
+}
+
+QString PlaybackController::hwdec() const
+{
+    return m_hwdec;
+}
+
+QString PlaybackController::videoCodec() const
+{
+    return m_videoCodec;
+}
+
+QString PlaybackController::audioCodec() const
+{
+    return m_audioCodec;
+}
+
+int PlaybackController::videoWidth() const
+{
+    return m_videoWidth;
+}
+
+int PlaybackController::videoHeight() const
+{
+    return m_videoHeight;
+}
+
+int PlaybackController::droppedFrames() const
+{
+    return m_droppedFrames;
+}
+
+QVariantMap PlaybackController::upNext() const
+{
+    return m_upNext;
+}
+
+bool PlaybackController::isUpNextVisible() const
+{
+    return !m_upNext.isEmpty() && m_upNextSeconds > 0;
+}
+
+int PlaybackController::upNextSeconds() const
+{
+    return m_upNextSeconds;
+}
+
+bool PlaybackController::isSkipButtonVisible() const
+{
+    return m_skipVisible;
+}
+
+QString PlaybackController::skipLabel() const
+{
+    return m_skipLabel;
+}
+
+int PlaybackController::segmentCount() const
+{
+    return m_segments.size();
+}
+
+QString PlaybackController::itemId() const
+{
+    return m_item.id;
+}
+
+QString PlaybackController::artworkItemId() const
+{
+    return imageItemFor(m_item);
+}
+
+QString PlaybackController::artworkTag() const
+{
+    return imageTagFor(m_item);
+}
+
+QString PlaybackController::artworkImageType() const
+{
+    if (!m_item.backdropTag.isEmpty()) {
+        return QStringLiteral("Backdrop");
+    }
+    if (!m_item.thumbTag.isEmpty()) {
+        return QStringLiteral("Thumb");
+    }
+    return QStringLiteral("Primary");
+}
+
+bool PlaybackController::isTrickplayAvailable() const
+{
+    return m_trickplayAvailable;
+}
+
+QVariantMap PlaybackController::trickplayInfo() const
+{
+    QVariantMap info;
+    if (!m_trickplayAvailable) {
+        return info;
+    }
+    info.insert(QStringLiteral("thumbWidth"), m_trickplay.width);
+    info.insert(QStringLiteral("thumbHeight"), m_trickplay.height);
+    info.insert(QStringLiteral("tileWidth"), m_trickplay.tileWidth);
+    info.insert(QStringLiteral("tileHeight"), m_trickplay.tileHeight);
+    info.insert(QStringLiteral("tilePixelWidth"), m_trickplay.tilePixelWidth());
+    info.insert(QStringLiteral("tilePixelHeight"), m_trickplay.tilePixelHeight());
+    info.insert(QStringLiteral("thumbnailCount"), m_trickplay.thumbnailCount);
+    info.insert(QStringLiteral("intervalMs"), m_trickplay.intervalMs);
+    return info;
+}
+
+QString PlaybackController::trickplayTileUrl(int thumbnailIndex) const
+{
+    if (!m_trickplayAvailable || m_trickplayItemId.isEmpty()) {
+        return QString();
+    }
+    const int clamped = qBound(0, thumbnailIndex, m_trickplay.thumbnailCount - 1);
+    const int tileIndex = m_trickplay.tileIndexForThumbnail(clamped);
+    const auto encode = [](const QString &value) {
+        return QString::fromLatin1(QUrl::toPercentEncoding(value));
+    };
+    return QStringLiteral("image://jellyfin/trickplay/%1/%2/%3/%4")
+        .arg(encode(m_trickplayItemId),
+             encode(m_trickplaySourceId),
+             QString::number(m_trickplay.width),
+             QString::number(tileIndex));
+}
+
+void PlaybackController::attachVideo(QObject *item)
+{
+    auto *video = qobject_cast<MpvItem *>(item);
+    if (!video || video == m_video) {
+        return;
+    }
+
+    if (m_video) {
+        disconnect(m_video, nullptr, this, nullptr);
+    }
+
+    m_video = video;
+    connect(m_video, &QObject::destroyed, this, [this] {
+        m_video = nullptr;
+    });
+    connect(m_video, &MpvItem::fileLoaded, this, &PlaybackController::onFileLoaded);
+    connect(m_video, &MpvItem::endFile, this, &PlaybackController::onEndFile);
+    connect(m_video, &MpvItem::tracksChanged, this, &PlaybackController::onTracksChanged);
+    connect(m_video, &MpvItem::positionChanged, this, [this] {
+        setPosition(m_video->position());
+    });
+    connect(m_video, &MpvItem::durationChanged, this, [this] {
+        setDuration(m_video->duration());
+    });
+    connect(m_video, &MpvItem::pausedChanged, this, [this] {
+        if (m_paused != m_video->paused()) {
+            setPaused(m_video->paused());
+            if (m_startReported && m_active) {
+                reportProgress(true);
+            }
+        }
+    });
+    connect(m_video, &MpvItem::volumeChanged, this, [this] {
+        setVolumeInternal(m_video->volume());
+    });
+    connect(m_video, &MpvItem::mutedChanged, this, [this] {
+        setMutedInternal(m_video->muted());
+    });
+    connect(m_video, &MpvItem::hwdecChanged, this, [this] {
+        setHwdec(m_video->hwdecCurrent());
+        if (!m_video->hwdecCurrent().isEmpty() && m_active) {
+            logTechnicalDetails();
+        }
+    });
+    connect(m_video, &MpvItem::codecsChanged, this, [this] {
+        if (m_videoCodec != m_video->videoCodec()
+            || m_audioCodec != m_video->audioCodec()) {
+            m_videoCodec = m_video->videoCodec();
+            m_audioCodec = m_video->audioCodec();
+            emit technicalChanged();
+        }
+    });
+    connect(m_video, &MpvItem::videoSizeChanged, this, [this] {
+        if (m_videoWidth != m_video->videoWidth()
+            || m_videoHeight != m_video->videoHeight()) {
+            m_videoWidth = m_video->videoWidth();
+            m_videoHeight = m_video->videoHeight();
+            emit technicalChanged();
+        }
+    });
+    connect(m_video, &MpvItem::droppedFramesChanged, this, [this] {
+        if (m_droppedFrames != m_video->droppedFrames()) {
+            m_droppedFrames = m_video->droppedFrames();
+            emit droppedFramesChanged();
+        }
+    });
+
+    if (m_active && m_loading && m_awaitingVideo) {
+        m_awaitingVideo = false;
+        configureMpv();
+        loadMedia(m_generation);
+    }
+}
+
+void PlaybackController::play(const QString &itemId, qint64 startTicks)
+{
+    if (itemId.isEmpty()) {
+        return;
+    }
+    if (m_active) {
+        reportStopped();
+        m_stopping = true;
+        m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+        m_stopping = false;
+    }
+
+    const int generation = ++m_generation;
+    resetState();
+
+    m_itemId = itemId;
+    m_startTicks = qMax<qint64>(0, startTicks);
+    m_active = true;
+    m_loading = true;
+    m_finishedEmitted = false;
+    emit activeChanged();
+    emit loadingChanged();
+
+    fetchItemAndPlaybackInfo(generation);
+}
+
+void PlaybackController::playExternal(const QString &url,
+                                      const QString &title,
+                                      const QString &subtitle)
+{
+    if (url.isEmpty()) {
+        return;
+    }
+    if (m_active) {
+        reportStopped();
+        m_stopping = true;
+        if (m_video) {
+            m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+        }
+        m_stopping = false;
+    }
+
+    const int generation = ++m_generation;
+    resetState();
+
+    m_externalUrl = url;
+    m_title = title;
+    m_subtitle = subtitle;
+    m_badge = QStringLiteral("TRAILER");
+    m_active = true;
+    m_loading = true;
+    m_finishedEmitted = false;
+    emit metadataChanged();
+    emit activeChanged();
+    emit loadingChanged();
+
+    if (m_video) {
+        configureMpv();
+        loadMedia(generation);
+    } else {
+        m_awaitingVideo = true;
+    }
+}
+
+void PlaybackController::stop()
+{
+    if (!m_active && !m_loading) {
+        return;
+    }
+
+    const int generation = ++m_generation;
+    Q_UNUSED(generation);
+
+    reportStopped();
+    stopProgressReporting();
+    clearUpNext();
+
+    m_stopping = true;
+    if (m_video) {
+        m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+    }
+    m_stopping = false;
+
+    setActive(false);
+    setLoading(false);
+    setPaused(false);
+    m_tracksMapped = false;
+    m_preferredApplied = false;
+    m_externalSubtitlesAdded = false;
+    m_startReported = false;
+    m_awaitingVideo = false;
+    m_audioTracks.clear();
+    m_subtitleTracks.clear();
+    m_audioTrackIndex = -1;
+    m_subtitleTrackIndex = -1;
+    emit tracksChanged();
+    m_badge.clear();
+    emit metadataChanged();
+    emitFinished();
+}
+
+void PlaybackController::togglePause()
+{
+    if (!m_active || !m_video) {
+        return;
+    }
+    m_video->setPaused(!m_video->paused());
+}
+
+void PlaybackController::seekBy(double seconds)
+{
+    seekToSeconds(m_position + seconds, true);
+}
+
+void PlaybackController::seekTo(double seconds)
+{
+    seekToSeconds(seconds, true);
+}
+
+void PlaybackController::seekToSeconds(double seconds, bool report)
+{
+    if (!m_active || !m_video || m_duration <= 0.0) {
+        return;
+    }
+    const double target = qBound(0.0, seconds, qMax(0.0, m_duration - 0.25));
+    m_video->seekAbsolute(target);
+    setPosition(target);
+    if (report && m_startReported) {
+        reportProgress(true);
+    }
+}
+
+void PlaybackController::setVolume(int volume)
+{
+    const int clamped = qBound(0, volume, 130);
+    if (m_video) {
+        m_video->setVolume(clamped);
+    } else {
+        setVolumeInternal(clamped);
+    }
+}
+
+void PlaybackController::toggleMute()
+{
+    if (m_video) {
+        m_video->setMuted(!m_video->muted());
+    }
+}
+
+void PlaybackController::cycleAudio()
+{
+    if (m_audioTracks.isEmpty()) {
+        return;
+    }
+    const int next = (m_audioTrackIndex + 1) % m_audioTracks.size();
+    selectAudio(next);
+}
+
+void PlaybackController::cycleSubtitles()
+{
+    if (m_subtitleTracks.isEmpty()) {
+        selectSubtitle(-1);
+        return;
+    }
+    int next = m_subtitleTrackIndex + 1;
+    if (next >= m_subtitleTracks.size()) {
+        next = -1;
+    }
+    selectSubtitle(next);
+}
+
+void PlaybackController::selectAudio(int index)
+{
+    if (index < 0 || index >= m_audioTracks.size() || !m_video) {
+        return;
+    }
+    const QVariantMap track = m_audioTracks.at(index).toMap();
+    const int mpvId = track.value(QStringLiteral("mpvId")).toInt();
+    if (mpvId < 0) {
+        return;
+    }
+    m_video->setAudioTrack(mpvId);
+    setAudioTrackIndex(index);
+    if (m_startReported) {
+        reportProgress(true);
+    }
+}
+
+void PlaybackController::selectSubtitle(int index)
+{
+    if (!m_video) {
+        return;
+    }
+    if (index < 0) {
+        m_video->setSubtitleTrack(-1);
+        setSubtitleTrackIndex(-1);
+        if (m_startReported) {
+            reportProgress(true);
+        }
+        return;
+    }
+    if (index >= m_subtitleTracks.size()) {
+        return;
+    }
+    const QVariantMap track = m_subtitleTracks.at(index).toMap();
+    const int mpvId = track.value(QStringLiteral("mpvId")).toInt();
+    if (mpvId < 0) {
+        return;
+    }
+    m_video->setSubtitleTrack(mpvId);
+    setSubtitleTrackIndex(index);
+    if (m_startReported) {
+        reportProgress(true);
+    }
+}
+
+void PlaybackController::playNext()
+{
+    if (!m_nextEpisodeId.isEmpty()) {
+        const QString next = m_nextEpisodeId;
+        clearUpNext();
+        play(next, 0);
+        return;
+    }
+    fetchNextEpisode();
+}
+
+void PlaybackController::cancelUpNext()
+{
+    clearUpNext();
+    stop();
+}
+
+void PlaybackController::skipSegment()
+{
+    if (m_activeSegment < 0 || m_activeSegment >= m_segments.size()) {
+        return;
+    }
+    const MediaSegment &segment = m_segments.at(m_activeSegment);
+    seekToSeconds(static_cast<double>(segment.endTicks) / ticksPerSecond, true);
+}
+
+void PlaybackController::resetState()
+{
+    if (m_progressTimer) {
+        m_progressTimer->stop();
+    }
+    if (m_upNextTimer) {
+        m_upNextTimer->stop();
+    }
+    m_item = MediaItem();
+    m_source = Source();
+    m_sources.clear();
+    m_externalUrl.clear();
+    m_audioTracks.clear();
+    m_subtitleTracks.clear();
+    m_playSessionId.clear();
+    m_title.clear();
+    m_subtitle.clear();
+    m_badge.clear();
+    m_errorMessage.clear();
+    m_hwdec.clear();
+    m_videoCodec.clear();
+    m_audioCodec.clear();
+    m_videoWidth = 0;
+    m_videoHeight = 0;
+    m_droppedFrames = -1;
+    m_nextEpisodeId.clear();
+    m_upNext.clear();
+    m_upNextSeconds = 0;
+    m_segments.clear();
+    m_activeSegment = -1;
+    m_skipVisible = false;
+    m_creditsTriggered = false;
+    m_skipLabel.clear();
+    m_itemJson = QJsonObject();
+    m_trickplay = TrickplayInfo();
+    m_trickplayItemId.clear();
+    m_trickplaySourceId.clear();
+    m_trickplayAvailable = false;
+    m_position = 0.0;
+    m_duration = 0.0;
+    m_lastReportedTicks = -1;
+    m_lastReportedAudio = -1;
+    m_lastReportedSubtitle = -1;
+    m_audioTrackIndex = -1;
+    m_subtitleTrackIndex = -1;
+    m_pendingInfo = 0;
+    m_paused = false;
+    m_muted = false;
+    m_tracksMapped = false;
+    m_preferredApplied = false;
+    m_externalSubtitlesAdded = false;
+    m_startReported = false;
+    m_stopping = false;
+    m_awaitingVideo = false;
+    m_loading = true;
+    emit metadataChanged();
+    emit errorMessageChanged();
+    emit tracksChanged();
+    emit technicalChanged();
+    emit droppedFramesChanged();
+    emit upNextChanged();
+    emit upNextSecondsChanged();
+    emit skipChanged();
+    emit trickplayChanged();
+    emit loadingChanged();
+}
+
+void PlaybackController::fetchItemAndPlaybackInfo(int generation)
+{
+    m_pendingInfo = 2;
+
+    QUrlQuery itemQuery;
+    itemQuery.addQueryItem(QStringLiteral("userId"), m_config->userId());
+    itemQuery.addQueryItem(
+        QStringLiteral("fields"),
+        QStringLiteral("Overview,ProductionYear,PremiereDate,RunTimeTicks,OfficialRating,"
+                       "CommunityRating,ImageTags,BackdropImageTags,ParentBackdropImageTags,"
+                       "ParentBackdropItemId,ParentLogoImageTag,ParentLogoItemId,"
+                       "ParentPrimaryImageItemId,ParentPrimaryImageTag,ParentThumbImageTag,"
+                       "ParentThumbItemId,SeriesPrimaryImageTag,SeriesId,SeriesName,SeasonId,"
+                       "SeasonName,IndexNumber,ParentIndexNumber,UserData,Type,Genres,"
+                       "Trickplay"));
+
+    m_api->get(QStringLiteral("/Items/") + m_itemId, itemQuery,
+               [this, generation](const ApiClient::Response &response) {
+                   if (generation != m_generation) {
+                       return;
+                   }
+                   if (response.ok()) {
+                       m_itemJson = response.json.object();
+                       m_item = MediaItem::fromJson(m_itemJson);
+                   }
+                   if (--m_pendingInfo == 0) {
+                       startPlayback(generation);
+                   }
+               });
+
+    QUrlQuery infoQuery;
+    infoQuery.addQueryItem(QStringLiteral("userId"), m_config->userId());
+
+    m_api->get(QStringLiteral("/Items/") + m_itemId + QStringLiteral("/PlaybackInfo"), infoQuery,
+               [this, generation](const ApiClient::Response &response) {
+                   if (generation != m_generation) {
+                       return;
+                   }
+
+                   if (response.ok()) {
+                       const QJsonObject root = response.json.object();
+                       m_playSessionId =
+                           root.value(QStringLiteral("PlaySessionId")).toString();
+
+                       const QJsonArray sources =
+                           root.value(QStringLiteral("MediaSources")).toArray();
+                       for (const QJsonValue &value : sources) {
+                           const QJsonObject object = value.toObject();
+                           Source source;
+                           source.itemId = m_itemId;
+                           source.mediaSourceId =
+                               object.value(QStringLiteral("Id")).toString();
+                           source.path = object.value(QStringLiteral("Path")).toString();
+                           source.container =
+                               object.value(QStringLiteral("Container")).toString();
+                           source.name = object.value(QStringLiteral("Name")).toString();
+
+                           for (const QJsonValue &streamValue :
+                                object.value(QStringLiteral("MediaStreams")).toArray()) {
+                               const QJsonObject streamObject = streamValue.toObject();
+                               Stream stream;
+                               stream.index =
+                                   streamObject.value(QStringLiteral("Index")).toInt();
+                               stream.type =
+                                   streamObject.value(QStringLiteral("Type")).toString();
+                               stream.language = streamLanguage(streamObject);
+                               stream.title = streamTitle(streamObject);
+                               stream.codec =
+                                   streamObject.value(QStringLiteral("Codec")).toString();
+                               stream.deliveryUrl =
+                                   streamObject.value(QStringLiteral("DeliveryUrl")).toString();
+                               stream.external =
+                                   streamObject.value(QStringLiteral("IsExternal")).toBool();
+                               stream.isDefault =
+                                   streamObject.value(QStringLiteral("IsDefault")).toBool();
+                               stream.isForced =
+                                   streamObject.value(QStringLiteral("IsForced")).toBool();
+                               if (stream.type == QStringLiteral("Audio")
+                                   || stream.type == QStringLiteral("Subtitle")) {
+                                   source.streams.append(stream);
+                               }
+                           }
+
+                           const QFileInfo fileInfo(source.path);
+                           source.playLocal = !forceStream() && fileInfo.exists()
+                               && fileInfo.isFile() && fileInfo.isReadable();
+                           m_sources.append(source);
+                       }
+                   } else {
+                       setError(apiError(response,
+                                         QStringLiteral("Couldn't load playback information.")));
+                   }
+
+                   if (--m_pendingInfo == 0) {
+                       startPlayback(generation);
+                   }
+               });
+}
+
+void PlaybackController::startPlayback(int generation)
+{
+    if (generation != m_generation) {
+        return;
+    }
+
+    if (!m_errorMessage.isEmpty()) {
+        setLoading(false);
+        setActive(true);
+        emit metadataChanged();
+        return;
+    }
+
+    if (m_sources.isEmpty()) {
+        setError(QStringLiteral("No playable media source was returned."));
+        setLoading(false);
+        setActive(true);
+        emit metadataChanged();
+        return;
+    }
+
+    int chosen = -1;
+    for (int i = 0; i < m_sources.size(); ++i) {
+        if (m_sources.at(i).playLocal) {
+            chosen = i;
+            break;
+        }
+    }
+    if (chosen < 0) {
+        chosen = 0;
+    }
+    m_source = m_sources.at(chosen);
+    if (m_playSessionId.isEmpty()) {
+        m_playSessionId = m_source.mediaSourceId;
+    }
+
+    setMetadata(m_item, m_source);
+    fetchSegments(generation, m_itemId);
+    setupTrickplay();
+
+    if (m_video) {
+        configureMpv();
+        loadMedia(generation);
+    } else {
+        m_awaitingVideo = true;
+    }
+}
+
+void PlaybackController::configureMpv()
+{
+    if (!m_video) {
+        return;
+    }
+
+    if (m_externalUrl.isEmpty()) {
+        const QByteArray authorization = ApiClient::makeAuthorizationHeader(
+            m_config->deviceId(), m_config->accessToken(), QStringLiteral(REEL_VERSION));
+        m_video->setPropertyBlocking(
+            QStringLiteral("http-header-fields"),
+            QVariantList{ QStringLiteral("Authorization: ") + QString::fromUtf8(authorization) });
+    } else {
+        m_video->setPropertyBlocking(QStringLiteral("http-header-fields"), QVariantList{});
+    }
+    m_video->setPropertyBlocking(QStringLiteral("hwdec"), QStringLiteral("auto-safe"));
+    m_video->setPropertyBlocking(QStringLiteral("keep-open"), QStringLiteral("no"));
+    m_video->setPropertyBlocking(QStringLiteral("sub-auto"), QStringLiteral("no"));
+    m_video->setPropertyBlocking(QStringLiteral("audio-file-auto"), QStringLiteral("no"));
+    m_video->setPropertyBlocking(QStringLiteral("cache"), QStringLiteral("auto"));
+    m_video->setPropertyBlocking(QStringLiteral("demuxer-max-bytes"), QStringLiteral("64MiB"));
+    m_video->setPropertyBlocking(QStringLiteral("demuxer-max-back-bytes"), QStringLiteral("16MiB"));
+    m_video->setPropertyBlocking(QStringLiteral("network-timeout"), 30);
+    m_video->setPropertyBlocking(QStringLiteral("sid"), QStringLiteral("no"));
+    m_video->setPropertyBlocking(QStringLiteral("aid"), QStringLiteral("auto"));
+    m_video->setPropertyBlocking(QStringLiteral("pause"), false);
+    m_video->setPropertyBlocking(QStringLiteral("volume"), m_volume);
+    m_video->setPropertyBlocking(QStringLiteral("mute"), false);
+}
+
+void PlaybackController::loadMedia(int generation)
+{
+    if (generation != m_generation || !m_video) {
+        return;
+    }
+
+    QString url;
+    if (!m_externalUrl.isEmpty()) {
+        url = m_externalUrl;
+    } else if (m_source.playLocal) {
+        url = QUrl::fromLocalFile(m_source.path).toString(QUrl::FullyEncoded);
+    } else {
+        QUrl streamUrl(m_config->serverUrl());
+        QString basePath = streamUrl.path();
+        while (basePath.endsWith(QLatin1Char('/'))) {
+            basePath.chop(1);
+        }
+        streamUrl.setPath(basePath + QStringLiteral("/Videos/") + m_itemId
+                          + QStringLiteral("/stream"));
+
+        QUrlQuery query;
+        query.addQueryItem(QStringLiteral("static"), QStringLiteral("true"));
+        query.addQueryItem(QStringLiteral("mediaSourceId"), m_source.mediaSourceId);
+        if (!m_playSessionId.isEmpty()) {
+            query.addQueryItem(QStringLiteral("playSessionId"), m_playSessionId);
+        }
+        streamUrl.setQuery(query);
+        url = streamUrl.toString(QUrl::FullyEncoded);
+    }
+
+    m_video->load(url);
+}
+
+void PlaybackController::onFileLoaded()
+{
+    if (!m_active || !m_video) {
+        return;
+    }
+
+    mapTracks();
+    applyPreferredTracks();
+
+    if (m_startTicks > 0) {
+        m_video->seekAbsolute(static_cast<double>(m_startTicks) / ticksPerSecond);
+        setPosition(static_cast<double>(m_startTicks) / ticksPerSecond);
+    }
+
+    addExternalSubtitles();
+
+    setLoading(false);
+    if (!m_startReported) {
+        m_startReported = true;
+        if (!m_itemId.isEmpty()) {
+            reportPlaying();
+            beginProgressReporting();
+        }
+    }
+
+    QTimer::singleShot(1500, this, [this] { logTechnicalDetails(); });
+}
+
+void PlaybackController::onEndFile(const QString &reason)
+{
+    if (m_stopping || !m_active) {
+        return;
+    }
+
+    stopProgressReporting();
+
+    if (reason == QStringLiteral("error")) {
+        reportStopped();
+        setError(QStringLiteral("Playback failed. The file may be unavailable."));
+        setLoading(false);
+        return;
+    }
+
+    reportStopped();
+
+    const bool isEpisode = m_item.type == QStringLiteral("Episode");
+    if (isEpisode && !m_item.seriesId.isEmpty()) {
+        if (m_upNext.isEmpty()) {
+            fetchNextEpisode();
+        }
+        return;
+    }
+
+    setActive(false);
+    m_startReported = false;
+    emitFinished();
+}
+
+void PlaybackController::onTracksChanged()
+{
+    if (!m_video || !m_active) {
+        return;
+    }
+    mapTracks();
+    if (!m_preferredApplied) {
+        applyPreferredTracks();
+    }
+}
+
+void PlaybackController::mapTracks()
+{
+    if (!m_video) {
+        return;
+    }
+
+    const QVariantList mpvTracks = m_video->tracks();
+    if (mpvTracks.isEmpty()) {
+        return;
+    }
+
+    QVariantList audio;
+    QVariantList subtitles;
+
+    const auto findStream = [this](const QString &type, const QVariantMap &track) {
+        const int srcId = track.value(QStringLiteral("srcid")).toInt();
+        const QString language =
+            track.value(QStringLiteral("lang")).toString().toLower();
+        const QString title = track.value(QStringLiteral("title")).toString();
+        const bool external = track.value(QStringLiteral("external")).toBool();
+
+        if (!external) {
+            for (const Stream &stream : std::as_const(m_source.streams)) {
+                if (stream.type == type && srcId >= 0 && stream.index == srcId) {
+                    return stream;
+                }
+            }
+        } else {
+            for (const Stream &stream : std::as_const(m_source.streams)) {
+                if (stream.type == type && stream.external && !title.isEmpty()
+                    && stream.title.compare(title, Qt::CaseInsensitive) == 0) {
+                    return stream;
+                }
+            }
+        }
+        for (const Stream &stream : std::as_const(m_source.streams)) {
+            if (stream.type != type) {
+                continue;
+            }
+            if (!language.isEmpty() && stream.language.toLower() == language) {
+                return stream;
+            }
+        }
+        return Stream();
+    };
+
+    for (const QVariant &value : mpvTracks) {
+        const QVariantMap track = value.toMap();
+        const QString type = track.value(QStringLiteral("type")).toString();
+        if (type != QStringLiteral("audio") && type != QStringLiteral("sub")) {
+            continue;
+        }
+
+        const QString serverType =
+            type == QStringLiteral("audio") ? QStringLiteral("Audio") : QStringLiteral("Subtitle");
+        const Stream stream = findStream(serverType, track);
+        const int mpvId = track.value(QStringLiteral("id")).toInt();
+        const bool selected = track.value(QStringLiteral("selected")).toBool();
+
+        QVariantMap entry;
+        entry.insert(QStringLiteral("mpvId"), mpvId);
+        const QString language = stream.language.isEmpty()
+            ? track.value(QStringLiteral("lang")).toString()
+            : stream.language;
+        const QString title = stream.title.isEmpty()
+            ? track.value(QStringLiteral("title")).toString()
+            : stream.title;
+        entry.insert(QStringLiteral("language"), language);
+        entry.insert(QStringLiteral("languageName"), languageDisplayName(language));
+        entry.insert(QStringLiteral("title"), title);
+        if (entry.value(QStringLiteral("title")).toString().isEmpty()) {
+            entry.insert(QStringLiteral("title"),
+                         type == QStringLiteral("audio")
+                             ? QStringLiteral("Audio %1").arg(audio.size() + 1)
+                             : QStringLiteral("Subtitle %1").arg(subtitles.size() + 1));
+        }
+        entry.insert(QStringLiteral("codec"),
+                     stream.codec.isEmpty() ? track.value(QStringLiteral("codec")).toString()
+                                            : stream.codec);
+        entry.insert(QStringLiteral("external"),
+                     stream.external || track.value(QStringLiteral("external")).toBool());
+        entry.insert(QStringLiteral("default"), stream.isDefault);
+        entry.insert(QStringLiteral("streamIndex"), stream.index);
+        entry.insert(QStringLiteral("selected"), selected);
+
+        if (type == QStringLiteral("audio")) {
+            audio.append(entry);
+        } else {
+            subtitles.append(entry);
+        }
+    }
+
+    setAudioTracks(audio);
+    setSubtitleTracks(subtitles);
+    m_tracksMapped = true;
+
+    const auto selectedIndexOf = [](const QVariantList &list) {
+        for (int i = 0; i < list.size(); ++i) {
+            if (list.at(i).toMap().value(QStringLiteral("selected")).toBool()) {
+                return i;
+            }
+        }
+        return -1;
+    };
+    setAudioTrackIndex(selectedIndexOf(audio));
+    setSubtitleTrackIndex(selectedIndexOf(subtitles));
+}
+
+void PlaybackController::applyPreferredTracks()
+{
+    if (!m_tracksMapped || m_preferredApplied || !m_video) {
+        return;
+    }
+    m_preferredApplied = true;
+
+    const QString audioLanguage = m_config->preferredAudioLanguage();
+    if (!audioLanguage.isEmpty()) {
+        for (int i = 0; i < m_audioTracks.size(); ++i) {
+            const QVariantMap track = m_audioTracks.at(i).toMap();
+            const QString language = track.value(QStringLiteral("language")).toString().toLower();
+            const QString title = track.value(QStringLiteral("title")).toString().toLower();
+            if (language.startsWith(audioLanguage) || title.contains(audioLanguage)) {
+                selectAudio(i);
+                break;
+            }
+        }
+    }
+
+    const QString subtitleLanguage = m_config->preferredSubtitleLanguage();
+    int subtitleIndex = -1;
+    if (!subtitleLanguage.isEmpty()) {
+        for (int i = 0; i < m_subtitleTracks.size(); ++i) {
+            const QVariantMap track = m_subtitleTracks.at(i).toMap();
+            const QString language = track.value(QStringLiteral("language")).toString().toLower();
+            const QString title = track.value(QStringLiteral("title")).toString().toLower();
+            if (language.startsWith(subtitleLanguage) || title.contains(subtitleLanguage)) {
+                subtitleIndex = i;
+                break;
+            }
+        }
+    }
+    selectSubtitle(subtitleIndex);
+}
+
+void PlaybackController::addExternalSubtitles()
+{
+    if (m_externalSubtitlesAdded || !m_video) {
+        return;
+    }
+    m_externalSubtitlesAdded = true;
+
+    const QString base = m_config->serverUrl();
+    for (const Stream &stream : std::as_const(m_source.streams)) {
+        if (stream.type != QStringLiteral("Subtitle") || !stream.external) {
+            continue;
+        }
+        QString deliveryPath = stream.deliveryUrl;
+        if (deliveryPath.isEmpty() && stream.index >= 0) {
+            const QString mediaSourceId = m_source.mediaSourceId.isEmpty()
+                ? m_itemId : m_source.mediaSourceId;
+            deliveryPath = QStringLiteral("/Videos/%1/%2/Subtitles/%3/Stream.%4")
+                .arg(m_itemId, mediaSourceId)
+                .arg(stream.index)
+                .arg(subtitleFormat(stream.codec));
+        }
+        if (deliveryPath.isEmpty()) {
+            continue;
+        }
+        QUrl url(base);
+        QString basePath = url.path();
+        while (basePath.endsWith(QLatin1Char('/'))) {
+            basePath.chop(1);
+        }
+        if (!deliveryPath.startsWith(QLatin1Char('/'))) {
+            deliveryPath.prepend(QLatin1Char('/'));
+        }
+        url.setPath(basePath + deliveryPath);
+        m_video->addSubtitle(url.toString(QUrl::FullyEncoded), stream.title, stream.language);
+    }
+}
+
+void PlaybackController::logTechnicalDetails()
+{
+    if (!m_video) {
+        return;
+    }
+    const QString hwdec = m_video->hwdecCurrent().isEmpty()
+        ? m_video->getProperty(QStringLiteral("hwdec-current")).toString()
+        : m_video->hwdecCurrent();
+    const QString video = m_video->videoCodec();
+    const QString audio = m_video->audioCodec();
+    qInfo().noquote() << "Reel playback:" << (m_source.playLocal ? "local" : "stream")
+                      << "hwdec-current=" << (hwdec.isEmpty() ? "unknown" : hwdec)
+                      << "video-codec=" << (video.isEmpty() ? "unknown" : video)
+                      << "audio-codec=" << (audio.isEmpty() ? "unknown" : audio)
+                      << "cache=" << m_video->getProperty(QStringLiteral("cache")).toString()
+                      << "demuxer-max-bytes="
+                      << m_video->getProperty(QStringLiteral("demuxer-max-bytes")).toString()
+                      << "demuxer-max-back-bytes="
+                      << m_video->getProperty(QStringLiteral("demuxer-max-back-bytes")).toString();
+}
+
+void PlaybackController::beginProgressReporting()
+{
+    m_lastReportedTicks = -1;
+    m_progressTimer->start();
+}
+
+void PlaybackController::stopProgressReporting()
+{
+    m_progressTimer->stop();
+}
+
+void PlaybackController::reportPlaying()
+{
+    if (!m_startReported || m_itemId.isEmpty()) {
+        return;
+    }
+
+    const QJsonObject body = playbackReport(
+        m_itemId, m_source.mediaSourceId, m_playSessionId,
+        secondsToTicks(m_position), false, m_volume,
+        currentAudioStreamIndex(), currentSubtitleStreamIndex());
+    m_api->post(QStringLiteral("/Sessions/Playing"), body,
+                [](const ApiClient::Response &response) {
+                    if (!response.ok()) {
+                        qWarning().noquote() << "Playback start report failed:" << response.status
+                                             << response.message;
+                    }
+                });
+}
+
+void PlaybackController::reportProgress(bool force)
+{
+    if (!m_startReported || m_itemId.isEmpty()) {
+        return;
+    }
+
+    const qint64 ticks = secondsToTicks(m_position);
+    if (!force && ticks == m_lastReportedTicks) {
+        return;
+    }
+    m_lastReportedTicks = ticks;
+
+    const QJsonObject body = playbackReport(
+        m_itemId, m_source.mediaSourceId, m_playSessionId, ticks,
+        m_paused, m_volume, currentAudioStreamIndex(), currentSubtitleStreamIndex());
+    m_api->post(QStringLiteral("/Sessions/Playing/Progress"), body,
+                [](const ApiClient::Response &response) {
+                    if (!response.ok()) {
+                        qWarning().noquote() << "Playback progress report failed:" << response.status
+                                             << response.message;
+                    }
+                });
+}
+
+void PlaybackController::reportStopped()
+{
+    if (!m_startReported || m_itemId.isEmpty()) {
+        return;
+    }
+
+    const qint64 ticks = secondsToTicks(m_position > 0.0 ? m_position
+                                                         : static_cast<double>(m_lastReportedTicks)
+                                                               / ticksPerSecond);
+    const QJsonObject body = playbackReport(
+        m_itemId, m_source.mediaSourceId, m_playSessionId, ticks,
+        m_paused, m_volume, currentAudioStreamIndex(), currentSubtitleStreamIndex());
+    m_api->post(QStringLiteral("/Sessions/Playing/Stopped"), body,
+                [](const ApiClient::Response &response) {
+                    if (!response.ok()) {
+                        qWarning().noquote() << "Playback stop report failed:" << response.status
+                                             << response.message;
+                    }
+                });
+    m_startReported = false;
+}
+
+void PlaybackController::setupTrickplay()
+{
+    TrickplayInfo info;
+    QString sourceId;
+    if (!m_itemJson.isEmpty()) {
+        info = parseTrickplayInfo(m_itemJson, m_source.mediaSourceId, &sourceId);
+    }
+
+    const bool available = info.isValid();
+    const bool changed = m_trickplayAvailable != available
+        || m_trickplayItemId != m_itemId
+        || m_trickplaySourceId != sourceId;
+    m_trickplay = info;
+    m_trickplayAvailable = available;
+    m_trickplayItemId = available ? m_itemId : QString();
+    m_trickplaySourceId = available ? sourceId : QString();
+    if (changed) {
+        emit trickplayChanged();
+    }
+}
+
+void PlaybackController::fetchSegments(int generation, const QString &itemId)
+{
+    if (itemId.isEmpty()) {
+        return;
+    }
+    m_api->get(QStringLiteral("/MediaSegments/") + itemId,
+               [this, generation](const ApiClient::Response &response) {
+                   if (generation != m_generation || !m_active) {
+                       return;
+                   }
+                   if (!response.ok()) {
+                       return;
+                   }
+                   m_segments = parseMediaSegments(response.json.object());
+                   m_activeSegment = -1;
+                   updateSegmentState();
+               });
+}
+
+void PlaybackController::updateSegmentState()
+{
+    const qint64 ticks = secondsToTicks(m_position);
+    int active = -1;
+    for (int i = 0; i < m_segments.size(); ++i) {
+        if (m_segments.at(i).contains(ticks)) {
+            active = i;
+            break;
+        }
+    }
+    if (active == m_activeSegment) {
+        return;
+    }
+    m_activeSegment = active;
+
+    const bool visible = active >= 0 && !m_segments.at(active).actionLabel().isEmpty();
+    const QString label = visible ? m_segments.at(active).actionLabel() : QString();
+    if (m_skipVisible != visible || m_skipLabel != label) {
+        m_skipVisible = visible;
+        m_skipLabel = label;
+        emit skipChanged();
+    }
+
+    if (visible && m_segments.at(active).isCredits()
+        && m_item.type == QStringLiteral("Episode") && !m_creditsTriggered) {
+        m_creditsTriggered = true;
+        if (m_upNext.isEmpty()) {
+            fetchNextEpisode();
+        }
+    }
+}
+
+void PlaybackController::fetchNextEpisode()
+{
+    if (m_item.seriesId.isEmpty()) {
+        setActive(false);
+        emitFinished();
+        return;
+    }
+
+    const int generation = m_generation;
+
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("userId"), m_config->userId());
+    query.addQueryItem(
+        QStringLiteral("fields"),
+        QStringLiteral("Overview,RunTimeTicks,ImageTags,BackdropImageTags,ParentBackdropImageTags,"
+                       "ParentBackdropItemId,ParentThumbImageTag,ParentThumbItemId,"
+                       "ParentPrimaryImageItemId,ParentPrimaryImageTag,SeriesPrimaryImageTag,"
+                       "SeriesId,SeriesName,SeasonId,SeasonName,IndexNumber,ParentIndexNumber,"
+                       "UserData,Type"));
+    query.addQueryItem(QStringLiteral("enableUserData"), QStringLiteral("true"));
+    query.addQueryItem(QStringLiteral("enableImages"), QStringLiteral("true"));
+    query.addQueryItem(QStringLiteral("enableImageTypes"), QStringLiteral("Primary,Backdrop"));
+    query.addQueryItem(QStringLiteral("sortBy"),
+                       QStringLiteral("ParentIndexNumber,IndexNumber"));
+
+    m_api->get(QStringLiteral("/Shows/") + m_item.seriesId + QStringLiteral("/Episodes"), query,
+               [this, generation](const ApiClient::Response &response) {
+                   if (generation != m_generation || !m_active) {
+                       return;
+                   }
+
+                   MediaItem next;
+                   bool foundCurrent = false;
+                   if (response.ok()) {
+                       const QJsonArray items =
+                           response.json.object().value(QStringLiteral("Items")).toArray();
+                       for (const QJsonValue &value : items) {
+                           const MediaItem candidate = MediaItem::fromJson(value.toObject());
+                           if (candidate.id.isEmpty()) {
+                               continue;
+                           }
+                           if (foundCurrent) {
+                               next = candidate;
+                               break;
+                           }
+                           if (candidate.id == m_item.id) {
+                               foundCurrent = true;
+                           }
+                       }
+                       if (!foundCurrent && !items.isEmpty()) {
+                           next = MediaItem::fromJson(items.last().toObject());
+                       }
+                   }
+
+                   if (next.id.isEmpty()) {
+                       setActive(false);
+                       m_startReported = false;
+                       emitFinished();
+                       return;
+                   }
+
+                   showUpNext(next);
+               });
+}
+
+void PlaybackController::showUpNext(const MediaItem &item)
+{
+    m_nextEpisodeId = item.id;
+    QString title = item.seriesName.isEmpty() ? item.name : item.seriesName;
+    QString subtitle = item.name;
+    const QString label = item.seasonEpisodeLabel();
+    if (!label.isEmpty()) {
+        subtitle = label + QStringLiteral(" · ") + item.name;
+    }
+
+    QVariantMap map;
+    map.insert(QStringLiteral("itemId"), item.id);
+    map.insert(QStringLiteral("title"), title);
+    map.insert(QStringLiteral("subtitle"), subtitle);
+    map.insert(QStringLiteral("overview"), item.overview);
+    map.insert(QStringLiteral("imageItemId"), imageItemFor(item));
+    map.insert(QStringLiteral("imageTag"), imageTagFor(item));
+    map.insert(QStringLiteral("isBackdrop"), !item.backdropTag.isEmpty());
+    setUpNextMap(map);
+    setUpNextSeconds(10);
+    m_upNextTimer->start();
+}
+
+void PlaybackController::clearUpNext()
+{
+    if (m_upNextTimer) {
+        m_upNextTimer->stop();
+    }
+    if (!m_upNext.isEmpty() || m_upNextSeconds != 0) {
+        m_upNext.clear();
+        m_nextEpisodeId.clear();
+        m_upNextSeconds = 0;
+        emit upNextChanged();
+        emit upNextSecondsChanged();
+    }
+}
+
+void PlaybackController::setError(const QString &message)
+{
+    if (m_errorMessage == message) {
+        return;
+    }
+    m_errorMessage = message;
+    emit errorMessageChanged();
+}
+
+void PlaybackController::setLoading(bool loading)
+{
+    if (m_loading == loading) {
+        return;
+    }
+    m_loading = loading;
+    emit loadingChanged();
+}
+
+void PlaybackController::setActive(bool active)
+{
+    if (m_active == active) {
+        return;
+    }
+    m_active = active;
+    emit activeChanged();
+}
+
+void PlaybackController::setPaused(bool paused)
+{
+    if (m_paused == paused) {
+        return;
+    }
+    m_paused = paused;
+    emit pausedChanged();
+}
+
+void PlaybackController::setMetadata(const MediaItem &item, const Source &source)
+{
+    QString title = item.name;
+    QString subtitle;
+    if (item.type == QStringLiteral("Episode")) {
+        title = item.seriesName.isEmpty() ? item.name : item.seriesName;
+        const QString label = item.seasonEpisodeLabel();
+        subtitle = label.isEmpty() ? item.name : label + QStringLiteral(" · ") + item.name;
+    } else {
+        const QString meta = item.metaLine();
+        if (!meta.isEmpty()) {
+            subtitle = meta;
+        }
+    }
+
+    if (m_title == title && m_subtitle == subtitle && m_badge == (source.playLocal
+                                                                 ? QStringLiteral("LOCAL")
+                                                                 : QStringLiteral("STREAM"))) {
+        return;
+    }
+
+    m_title = title;
+    m_subtitle = subtitle;
+    m_badge = source.playLocal ? QStringLiteral("LOCAL") : QStringLiteral("STREAM");
+    emit metadataChanged();
+}
+
+void PlaybackController::setDuration(double duration)
+{
+    if (qFuzzyCompare(m_duration, duration)) {
+        return;
+    }
+    m_duration = duration;
+    emit durationChanged();
+}
+
+void PlaybackController::setPosition(double position)
+{
+    if (qFuzzyCompare(m_position + 1.0, position + 1.0)) {
+        return;
+    }
+    m_position = position;
+    emit positionChanged();
+    updateSegmentState();
+}
+
+void PlaybackController::setAudioTracks(const QVariantList &tracks)
+{
+    if (m_audioTracks == tracks) {
+        return;
+    }
+    m_audioTracks = tracks;
+    emit tracksChanged();
+}
+
+void PlaybackController::setSubtitleTracks(const QVariantList &tracks)
+{
+    if (m_subtitleTracks == tracks) {
+        return;
+    }
+    m_subtitleTracks = tracks;
+    emit tracksChanged();
+}
+
+void PlaybackController::setAudioTrackIndex(int index)
+{
+    if (m_audioTrackIndex == index) {
+        return;
+    }
+    m_audioTrackIndex = index;
+    emit tracksChanged();
+}
+
+void PlaybackController::setSubtitleTrackIndex(int index)
+{
+    if (m_subtitleTrackIndex == index) {
+        return;
+    }
+    m_subtitleTrackIndex = index;
+    emit tracksChanged();
+}
+
+void PlaybackController::setVolumeInternal(int volume)
+{
+    if (m_volume == volume) {
+        return;
+    }
+    m_volume = volume;
+    emit volumeChanged();
+}
+
+void PlaybackController::setMutedInternal(bool muted)
+{
+    if (m_muted == muted) {
+        return;
+    }
+    m_muted = muted;
+    emit mutedChanged();
+}
+
+void PlaybackController::setHwdec(const QString &hwdec)
+{
+    if (m_hwdec == hwdec) {
+        return;
+    }
+    m_hwdec = hwdec;
+    emit technicalChanged();
+}
+
+void PlaybackController::setUpNextMap(const QVariantMap &map)
+{
+    if (m_upNext == map) {
+        return;
+    }
+    m_upNext = map;
+    emit upNextChanged();
+}
+
+void PlaybackController::setUpNextSeconds(int seconds)
+{
+    const int clamped = qMax(0, seconds);
+    if (m_upNextSeconds == clamped) {
+        return;
+    }
+    m_upNextSeconds = clamped;
+    emit upNextSecondsChanged();
+    if (clamped == 0) {
+        emit upNextChanged();
+    }
+}
+
+void PlaybackController::emitFinished()
+{
+    if (m_finishedEmitted) {
+        return;
+    }
+    m_finishedEmitted = true;
+    emit finished();
+}
+
+int PlaybackController::currentAudioStreamIndex() const
+{
+    if (m_audioTrackIndex < 0 || m_audioTrackIndex >= m_audioTracks.size()) {
+        return -1;
+    }
+    return m_audioTracks.at(m_audioTrackIndex).toMap()
+        .value(QStringLiteral("streamIndex")).toInt();
+}
+
+int PlaybackController::currentSubtitleStreamIndex() const
+{
+    if (m_subtitleTrackIndex < 0 || m_subtitleTrackIndex >= m_subtitleTracks.size()) {
+        return -1;
+    }
+    return m_subtitleTracks.at(m_subtitleTrackIndex).toMap()
+        .value(QStringLiteral("streamIndex")).toInt();
+}
+
+QJsonObject PlaybackController::playbackReport(const QString &itemId,
+                                               const QString &mediaSourceId,
+                                               const QString &playSessionId,
+                                               qint64 positionTicks,
+                                               bool paused,
+                                               int volume,
+                                               int audioIndex,
+                                               int subtitleIndex)
+{
+    QJsonObject body;
+    body.insert(QStringLiteral("ItemId"), itemId);
+    if (!mediaSourceId.isEmpty()) {
+        body.insert(QStringLiteral("MediaSourceId"), mediaSourceId);
+    }
+    if (!playSessionId.isEmpty()) {
+        body.insert(QStringLiteral("PlaySessionId"), playSessionId);
+    }
+    body.insert(QStringLiteral("PositionTicks"), positionTicks);
+    body.insert(QStringLiteral("CanSeek"), true);
+    body.insert(QStringLiteral("IsPaused"), paused);
+    body.insert(QStringLiteral("IsMuted"), false);
+    body.insert(QStringLiteral("PlayMethod"), QStringLiteral("DirectPlay"));
+    body.insert(QStringLiteral("RepeatMode"), QStringLiteral("RepeatNone"));
+    body.insert(QStringLiteral("VolumeLevel"), volume);
+    if (audioIndex >= 0) {
+        body.insert(QStringLiteral("AudioStreamIndex"), audioIndex);
+    }
+    if (subtitleIndex >= 0) {
+        body.insert(QStringLiteral("SubtitleStreamIndex"), subtitleIndex);
+    }
+    return body;
+}
+
+QString PlaybackController::streamLanguage(const QJsonObject &stream)
+{
+    return stream.value(QStringLiteral("Language")).toString();
+}
+
+QString PlaybackController::streamTitle(const QJsonObject &stream)
+{
+    QString title = stream.value(QStringLiteral("DisplayTitle")).toString();
+    if (title.isEmpty()) {
+        title = stream.value(QStringLiteral("Title")).toString();
+    }
+    return title;
+}
+
+QString PlaybackController::languageDisplayName(const QString &code)
+{
+    static const QHash<QString, QString> names{
+        { QStringLiteral("eng"), QStringLiteral("English") },
+        { QStringLiteral("en"), QStringLiteral("English") },
+        { QStringLiteral("jpn"), QStringLiteral("Japanese") },
+        { QStringLiteral("ja"), QStringLiteral("Japanese") },
+        { QStringLiteral("spa"), QStringLiteral("Spanish") },
+        { QStringLiteral("es"), QStringLiteral("Spanish") },
+        { QStringLiteral("fre"), QStringLiteral("French") },
+        { QStringLiteral("fra"), QStringLiteral("French") },
+        { QStringLiteral("fr"), QStringLiteral("French") },
+        { QStringLiteral("ger"), QStringLiteral("German") },
+        { QStringLiteral("deu"), QStringLiteral("German") },
+        { QStringLiteral("de"), QStringLiteral("German") },
+        { QStringLiteral("ita"), QStringLiteral("Italian") },
+        { QStringLiteral("it"), QStringLiteral("Italian") },
+        { QStringLiteral("por"), QStringLiteral("Portuguese") },
+        { QStringLiteral("pt"), QStringLiteral("Portuguese") },
+        { QStringLiteral("rus"), QStringLiteral("Russian") },
+        { QStringLiteral("ru"), QStringLiteral("Russian") },
+        { QStringLiteral("kor"), QStringLiteral("Korean") },
+        { QStringLiteral("ko"), QStringLiteral("Korean") },
+        { QStringLiteral("chi"), QStringLiteral("Chinese") },
+        { QStringLiteral("zho"), QStringLiteral("Chinese") },
+        { QStringLiteral("zh"), QStringLiteral("Chinese") },
+        { QStringLiteral("ara"), QStringLiteral("Arabic") },
+        { QStringLiteral("ar"), QStringLiteral("Arabic") },
+        { QStringLiteral("hin"), QStringLiteral("Hindi") },
+        { QStringLiteral("hi"), QStringLiteral("Hindi") },
+        { QStringLiteral("dut"), QStringLiteral("Dutch") },
+        { QStringLiteral("nld"), QStringLiteral("Dutch") },
+        { QStringLiteral("nl"), QStringLiteral("Dutch") },
+        { QStringLiteral("swe"), QStringLiteral("Swedish") },
+        { QStringLiteral("sv"), QStringLiteral("Swedish") },
+        { QStringLiteral("nor"), QStringLiteral("Norwegian") },
+        { QStringLiteral("no"), QStringLiteral("Norwegian") },
+        { QStringLiteral("dan"), QStringLiteral("Danish") },
+        { QStringLiteral("da"), QStringLiteral("Danish") },
+        { QStringLiteral("fin"), QStringLiteral("Finnish") },
+        { QStringLiteral("fi"), QStringLiteral("Finnish") },
+        { QStringLiteral("pol"), QStringLiteral("Polish") },
+        { QStringLiteral("pl"), QStringLiteral("Polish") },
+        { QStringLiteral("tur"), QStringLiteral("Turkish") },
+        { QStringLiteral("tr"), QStringLiteral("Turkish") },
+        { QStringLiteral("tha"), QStringLiteral("Thai") },
+        { QStringLiteral("th"), QStringLiteral("Thai") },
+        { QStringLiteral("vie"), QStringLiteral("Vietnamese") },
+        { QStringLiteral("vi"), QStringLiteral("Vietnamese") },
+        { QStringLiteral("ind"), QStringLiteral("Indonesian") },
+        { QStringLiteral("id"), QStringLiteral("Indonesian") },
+        { QStringLiteral("ukr"), QStringLiteral("Ukrainian") },
+        { QStringLiteral("uk"), QStringLiteral("Ukrainian") },
+        { QStringLiteral("cze"), QStringLiteral("Czech") },
+        { QStringLiteral("ces"), QStringLiteral("Czech") },
+        { QStringLiteral("cs"), QStringLiteral("Czech") },
+        { QStringLiteral("hun"), QStringLiteral("Hungarian") },
+        { QStringLiteral("hu"), QStringLiteral("Hungarian") },
+        { QStringLiteral("gre"), QStringLiteral("Greek") },
+        { QStringLiteral("ell"), QStringLiteral("Greek") },
+        { QStringLiteral("el"), QStringLiteral("Greek") },
+        { QStringLiteral("heb"), QStringLiteral("Hebrew") },
+        { QStringLiteral("he"), QStringLiteral("Hebrew") },
+        { QStringLiteral("rum"), QStringLiteral("Romanian") },
+        { QStringLiteral("ron"), QStringLiteral("Romanian") },
+        { QStringLiteral("ro"), QStringLiteral("Romanian") },
+    };
+    const QString normalized = code.trimmed().toLower();
+    return names.value(normalized, code.trimmed());
+}
+
+QString PlaybackController::imageTagFor(const MediaItem &item)
+{
+    if (!item.backdropTag.isEmpty()) {
+        return item.backdropTag;
+    }
+    if (!item.thumbTag.isEmpty()) {
+        return item.thumbTag;
+    }
+    return item.posterTag;
+}
+
+QString PlaybackController::imageItemFor(const MediaItem &item)
+{
+    if (!item.backdropTag.isEmpty()) {
+        return item.backdropItemId;
+    }
+    if (!item.thumbTag.isEmpty()) {
+        return item.thumbItemId;
+    }
+    return item.posterItemId;
+}

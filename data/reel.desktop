@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Reel
+Comment=Native Jellyfin desktop client
+Exec=reel
+Icon=reel
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=reel

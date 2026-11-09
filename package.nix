@@ -1,0 +1,56 @@
+{
+  lib,
+  stdenv,
+  cmake,
+  ninja,
+  pkg-config,
+  qt6,
+  kdePackages,
+  mpv,
+  inter,
+}:
+
+stdenv.mkDerivation (finalAttrs: {
+  pname = "reel";
+  version = "0.1.0";
+
+  src = ./.;
+
+  nativeBuildInputs = [
+    cmake
+    ninja
+    pkg-config
+    qt6.wrapQtAppsHook
+  ];
+
+  buildInputs = [
+    qt6.qtbase
+    qt6.qtdeclarative
+    qt6.qtwayland
+    qt6.qtshadertools
+    qt6.qtimageformats
+    qt6.qtsvg
+    kdePackages.mpvqt
+    mpv
+    inter
+  ];
+
+  cmakeFlags = [
+    "-DCMAKE_BUILD_TYPE=Release"
+  ];
+
+  qtWrapperArgs = [
+    "--set-default" "QT_QPA_PLATFORM" "wayland"
+    "--set-default" "QSG_RHI_BACKEND" "opengl"
+    "--unset" "QT_QPA_PLATFORMTHEME"
+    "--set-default" "REEL_FONT_DIR" "${inter}/share/fonts/truetype"
+    "--prefix" "QML2_IMPORT_PATH" ":" "${qt6.qtdeclarative}/lib/qt-6/qml"
+    "--prefix" "QML2_IMPORT_PATH" ":" "${placeholder "out"}/lib/qt-6/qml"
+  ];
+
+  meta = {
+    description = "Native Jellyfin desktop client built with Qt Quick and libmpv";
+    mainProgram = "reel";
+    platforms = lib.platforms.linux;
+  };
+})

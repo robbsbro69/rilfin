@@ -40,7 +40,7 @@ stdenv.mkDerivation (finalAttrs: {
   ];
 
   qtWrapperArgs = [
-    "--set-default" "QT_QPA_PLATFORM" "wayland"
+    "--set-default" "QT_QPA_PLATFORM" "wayland;xcb"
     "--set-default" "QSG_RHI_BACKEND" "opengl"
     "--unset" "QT_QPA_PLATFORMTHEME"
     "--set-default" "REEL_FONT_DIR" "${inter}/share/fonts/truetype"

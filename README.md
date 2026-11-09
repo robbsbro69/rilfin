@@ -58,18 +58,28 @@ that feels like a premium streaming app while staying light on memory.
 
 ## Requirements
 
-- Linux with a **Wayland** compositor (developed on Hyprland; no XWayland needed)
+- Linux, on **Wayland** (preferred) or X11. Developed on NixOS + Hyprland.
 - A GPU with OpenGL support
 - A **Jellyfin 10.11+** server
-- [Nix](https://nixos.org) with flakes enabled (to build)
 
 ## Install
 
-### Try it
+### Try it (any distro with Nix)
 
 ```bash
 nix run github:robbsbro69/reel
 ```
+
+This works on NixOS and on any other distro with
+[Nix](https://nixos.org/download) installed and flakes enabled.
+
+> **Not on NixOS?** Nix-built graphical apps often can't find your system's
+> GPU drivers (especially NVIDIA). If Reel fails to start or shows a black
+> window, run it through [nixGL](https://github.com/nix-community/nixGL):
+>
+> ```bash
+> nix run --impure github:nix-community/nixGL -- nix run github:robbsbro69/reel
+> ```
 
 ### Add it to a NixOS flake
 
@@ -96,6 +106,36 @@ nix run github:robbsbro69/reel
 ```
 
 Reel installs a desktop entry and icon, so it shows up in your app launcher.
+
+### Build without Nix (Arch, Fedora, …)
+
+Reel is a regular CMake project. You need **Qt 6.5+** (Base, Declarative,
+Wayland, SVG, Image Formats, Shader Tools), **libmpv** and
+[**mpvqt**](https://invent.kde.org/libraries/mpvqt), plus CMake and Ninja.
+
+```bash
+# Arch
+sudo pacman -S --needed qt6-base qt6-declarative qt6-wayland qt6-svg \
+  qt6-imageformats qt6-shadertools mpv mpvqt cmake ninja
+
+# Fedora
+sudo dnf install qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwayland-devel \
+  qt6-qtsvg-devel qt6-qtimageformats qt6-qtshadertools-devel mpv-libs-devel \
+  mpvqt-devel cmake ninja-build
+
+# Build, run, and optionally install for your user
+git clone https://github.com/robbsbro69/reel && cd reel
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/reel
+cmake --install build --prefix ~/.local
+```
+
+Package names can differ between releases; older Ubuntu/Debian versions may
+not ship mpvqt or a new enough Qt. Builds outside Nix are not regularly
+tested yet — issues and fixes are welcome.
+
+Windows and macOS are not supported for now.
 
 ## Keyboard shortcuts
 

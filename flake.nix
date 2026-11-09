@@ -46,7 +46,7 @@
           ];
 
           shellHook = ''
-            export QT_QPA_PLATFORM="''${QT_QPA_PLATFORM:-wayland}"
+            export QT_QPA_PLATFORM="''${QT_QPA_PLATFORM:-wayland;xcb}"
             export QSG_RHI_BACKEND="''${QSG_RHI_BACKEND:-opengl}"
             unset QT_QPA_PLATFORMTHEME
             export REEL_FONT_DIR="${(pkgsFor system).inter}/share/fonts/truetype"

@@ -82,10 +82,19 @@ bool connectedOutputsUseOnlyNvidia()
     return found;
 }
 
+bool softwareGlActive()
+{
+    return qEnvironmentVariableIsSet("LIBGL_ALWAYS_SOFTWARE")
+        || qEnvironmentVariable("GALLIUM_DRIVER").contains(QStringLiteral("llvmpipe"),
+                                                           Qt::CaseInsensitive)
+        || QDir(QStringLiteral("/dev/dri"))
+               .entryList({QStringLiteral("renderD*")}, QDir::System).isEmpty();
+}
+
 void limitEglVendorsToNvidiaWhenActive()
 {
     if (!qEnvironmentVariableIsEmpty("__EGL_VENDOR_LIBRARY_FILENAMES")
-        || !connectedOutputsUseOnlyNvidia()) {
+        || softwareGlActive() || !connectedOutputsUseOnlyNvidia()) {
         return;
     }
     const QStringList directories{
@@ -138,10 +147,12 @@ int main(int argc, char *argv[])
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
     // Reel is a flat 2D scene and libmpv's render API does not use a depth or
-    // stencil buffer. Avoid allocating them for every window buffer.
+    // stencil buffer. Avoid allocating them on the NVIDIA hardware path; Mesa's
+    // software vulkan/llvmpipe path needs them for its offscreen composition.
+    const bool minimalBuffers = connectedOutputsUseOnlyNvidia() && !softwareGlActive();
     QSurfaceFormat surfaceFormat;
-    surfaceFormat.setDepthBufferSize(0);
-    surfaceFormat.setStencilBufferSize(0);
+    surfaceFormat.setDepthBufferSize(minimalBuffers ? 0 : 24);
+    surfaceFormat.setStencilBufferSize(minimalBuffers ? 0 : 8);
     QSurfaceFormat::setDefaultFormat(surfaceFormat);
 
     QGuiApplication app(argc, argv);

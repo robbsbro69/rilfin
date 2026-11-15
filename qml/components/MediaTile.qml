@@ -17,6 +17,7 @@ Item {
 
     readonly property bool hovered: pointer.containsMouse
     readonly property bool scaled: hovered || focused
+    readonly property int imageStatus: image.status
     readonly property real scaleExpansion: tileWidth * (Theme.posterHoverScale - 1) / 2
     readonly property int ringExtent: Math.ceil(scaleExpansion + Theme.focusRingOffset
                                                 + Theme.focusRingWidth)

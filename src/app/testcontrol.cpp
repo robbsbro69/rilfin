@@ -5,6 +5,7 @@
 #include "core/playbackcontroller.h"
 #include "images/imageprovider.h"
 
+#include <QAccessible>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
@@ -115,12 +116,14 @@ QString keyText(int key, const QString &name)
     return name.size() == 1 ? name.toLower() : QString();
 }
 
-QJsonObject keyEventReply(int key, const QString &name, bool sent)
+QJsonObject keyEventReply(int key, const QString &name, bool sent,
+                          Qt::KeyboardModifiers modifiers = Qt::NoModifier)
 {
     QJsonObject reply;
     reply.insert(QStringLiteral("ok"), sent);
     reply.insert(QStringLiteral("key"), name);
     reply.insert(QStringLiteral("code"), key);
+    reply.insert(QStringLiteral("modifiers"), static_cast<int>(modifiers));
     return reply;
 }
 
@@ -138,8 +141,10 @@ QString focusDescription(QQuickWindow *window)
         if (!item->objectName().isEmpty()) {
             description = item->objectName() + QStringLiteral(" (") + description + QLatin1Char(')');
         }
+        const QVariant echoMode = item->property("echoMode");
+        const bool masked = echoMode.isValid() && echoMode.toInt() != 0;
         const QVariant text = item->property("text");
-        if (text.isValid() && !text.toString().isEmpty()) {
+        if (!masked && text.isValid() && !text.toString().isEmpty()) {
             QString preview = text.toString();
             if (preview.size() > 48) {
                 preview = preview.left(48) + QStringLiteral("…");
@@ -284,6 +289,8 @@ void TestControl::handleCommand(QLocalSocket *socket, const QString &line)
         reply = hoverCommand(argument);
     } else if (command == QStringLiteral("pointer")) {
         reply = pointerCommand(argument);
+    } else if (command == QStringLiteral("accessibility")) {
+        reply = accessibilityCommand(argument);
     } else if (command == QStringLiteral("screenshot")) {
         reply = screenshotCommand(argument);
     } else if (command == QStringLiteral("state")) {
@@ -390,17 +397,39 @@ QJsonObject TestControl::keyCommand(const QString &keyName)
         return { { QStringLiteral("ok"), false },
                  { QStringLiteral("error"), QStringLiteral("no window") } };
     }
-    const int key = keyForName(keyName);
+    const QStringList parts =
+        keyName.trimmed().split(QLatin1Char('+'), Qt::SkipEmptyParts);
+    const QString keyPart = parts.isEmpty() ? keyName.trimmed() : parts.last().trimmed();
+    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
+    for (int i = 0; i < parts.size() - 1; ++i) {
+        const QString modifier = parts.at(i).trimmed().toLower();
+        if (modifier == QStringLiteral("ctrl") || modifier == QStringLiteral("control")) {
+            modifiers |= Qt::ControlModifier;
+        } else if (modifier == QStringLiteral("shift")) {
+            modifiers |= Qt::ShiftModifier;
+        } else if (modifier == QStringLiteral("alt")) {
+            modifiers |= Qt::AltModifier;
+        } else if (modifier == QStringLiteral("meta") || modifier == QStringLiteral("super")) {
+            modifiers |= Qt::MetaModifier;
+        } else {
+            return { { QStringLiteral("ok"), false },
+                     { QStringLiteral("error"), QStringLiteral("unknown modifier") } };
+        }
+    }
+    const int key = keyForName(keyPart);
     if (key == 0) {
         return { { QStringLiteral("ok"), false },
                  { QStringLiteral("error"), QStringLiteral("unknown key") } };
     }
-    const QString text = keyText(key, keyName);
-    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, text);
+    QString text = keyText(key, keyPart);
+    if (modifiers.testFlag(Qt::ShiftModifier) && text.size() == 1) {
+        text = text.toUpper();
+    }
+    QKeyEvent press(QEvent::KeyPress, key, modifiers, text);
     QCoreApplication::sendEvent(win, &press);
-    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, text);
+    QKeyEvent release(QEvent::KeyRelease, key, modifiers, text);
     QCoreApplication::sendEvent(win, &release);
-    return keyEventReply(key, keyName, true);
+    return keyEventReply(key, keyName, true, modifiers);
 }
 
 QJsonObject TestControl::textCommand(const QString &text)
@@ -557,6 +586,34 @@ QJsonObject TestControl::pointerCommand(const QString &argument)
     reply.insert(QStringLiteral("item"), objectName);
     reply.insert(QStringLiteral("x"), scenePoint.x());
     reply.insert(QStringLiteral("y"), scenePoint.y());
+    return reply;
+}
+
+QJsonObject TestControl::accessibilityCommand(const QString &objectName)
+{
+    QQuickItem *item = findItem(objectName);
+    if (!item) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("item not found") } };
+    }
+    QAccessibleInterface *interface = QAccessible::queryAccessibleInterface(item);
+    if (!interface) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no accessibility interface") } };
+    }
+    const QAccessible::State state = interface->state();
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("objectName"), objectName);
+    reply.insert(QStringLiteral("role"), static_cast<int>(interface->role()));
+    reply.insert(QStringLiteral("name"), interface->text(QAccessible::Name));
+    reply.insert(QStringLiteral("description"), interface->text(QAccessible::Description));
+    reply.insert(QStringLiteral("focusable"), static_cast<bool>(state.focusable));
+    reply.insert(QStringLiteral("passwordEdit"), static_cast<bool>(state.passwordEdit));
+    reply.insert(QStringLiteral("activeFocusOnTab"),
+                 item->property("activeFocusOnTab").toBool());
+    reply.insert(QStringLiteral("focusPolicy"), item->property("focusPolicy").toInt());
+    reply.insert(QStringLiteral("activeFocus"), item->hasActiveFocus());
     return reply;
 }
 
@@ -777,6 +834,9 @@ QJsonObject TestControl::stateObject() const
     int tileCount = 0;
     int tileSourceCount = 0;
     int tileVisibleCount = 0;
+    int tileReady = 0;
+    int tileLoading = 0;
+    int tileError = 0;
     const auto countTiles = [&](auto &&self, QQuickItem *item) -> void {
         if (!item) {
             return;
@@ -789,6 +849,19 @@ QJsonObject TestControl::stateObject() const
             if (item->isVisible()) {
                 ++tileVisibleCount;
             }
+            switch (item->property("imageStatus").toInt()) {
+            case 1:
+                ++tileReady;
+                break;
+            case 2:
+                ++tileLoading;
+                break;
+            case 3:
+                ++tileError;
+                break;
+            default:
+                break;
+            }
         }
         for (QQuickItem *child : item->childItems()) {
             self(self, child);
@@ -799,6 +872,9 @@ QJsonObject TestControl::stateObject() const
     tiles.insert(QStringLiteral("count"), tileCount);
     tiles.insert(QStringLiteral("withSource"), tileSourceCount);
     tiles.insert(QStringLiteral("visible"), tileVisibleCount);
+    tiles.insert(QStringLiteral("ready"), tileReady);
+    tiles.insert(QStringLiteral("loading"), tileLoading);
+    tiles.insert(QStringLiteral("error"), tileError);
     state.insert(QStringLiteral("tiles"), tiles);
 
     if (m_backend && m_backend->imageProvider()) {

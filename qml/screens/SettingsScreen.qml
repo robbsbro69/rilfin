@@ -570,6 +570,7 @@ FocusScope {
                                 ReelTextField {
                                     id: audioField
                                     objectName: "preferredAudioField"
+                                    accessibleName: qsTr("Preferred audio language")
 
                                     width: parent.width
                                     placeholderText: qsTr("File default")
@@ -598,6 +599,7 @@ FocusScope {
                                 ReelTextField {
                                     id: subtitleField
                                     objectName: "preferredSubtitleField"
+                                    accessibleName: qsTr("Preferred subtitle language")
 
                                     width: parent.width
                                     placeholderText: qsTr("Subtitles off")

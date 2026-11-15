@@ -1068,7 +1068,7 @@ FocusScope {
 
                         SeriesFact {
                             label: qsTr("Network")
-                            value: root.item.seriesStudio !== ""
+                            value: (root.item.seriesStudio || "") !== ""
                                 ? root.item.seriesStudio
                                 : (root.item.studios || []).join(", ")
                         }
@@ -1476,6 +1476,10 @@ FocusScope {
         width: Theme.detailRoundButtonSize
         height: Theme.detailRoundButtonSize
         visible: true
+        Accessible.role: Accessible.Button
+        Accessible.name: control.label
+        Accessible.focusable: true
+        Accessible.onPressAction: control.clicked()
 
         Rectangle {
             anchors.fill: parent

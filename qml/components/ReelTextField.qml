@@ -16,6 +16,7 @@ Item {
     property alias selectionColor: input.selectionColor
     property alias selectedTextColor: input.selectedTextColor
     property string placeholderText: ""
+    property string accessibleName: ""
     readonly property bool hasActiveFocus: input.activeFocus
 
     signal accepted()
@@ -58,6 +59,14 @@ Item {
     TextInput {
         id: input
 
+        objectName: control.objectName + "Input"
+        Accessible.role: Accessible.EditableText
+        Accessible.name: control.accessibleName !== ""
+            ? control.accessibleName : control.placeholderText
+        Accessible.passwordEdit: control.echoMode === TextInput.Password
+        Accessible.focusable: true
+        Accessible.description: control.echoMode === TextInput.Password
+            ? control.accessibleName : ""
         anchors.fill: parent
         leftPadding: Theme.space4
         rightPadding: Theme.space4
@@ -69,6 +78,7 @@ Item {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.bodySize
         selectByMouse: true
+        activeFocusOnTab: true
         clip: true
 
         onAccepted: {

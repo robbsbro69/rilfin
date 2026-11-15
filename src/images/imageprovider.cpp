@@ -18,6 +18,16 @@
 
 namespace {
 
+int primaryCacheBudgetKb()
+{
+    bool ok = false;
+    const int value = qEnvironmentVariableIntValue("REEL_IMAGE_CACHE_KB", &ok);
+    if (!ok) {
+        return 4 * 1024;
+    }
+    return qBound(0, value, 64 * 1024);
+}
+
 QUrl buildImageUrl(const QString &serverUrl,
                    const QString &itemId,
                    const QString &imageType,
@@ -163,7 +173,7 @@ QString ErrorImageResponse::errorString() const
 }
 
 JellyfinImageProvider::JellyfinImageProvider(ImageDiskCache *diskCache)
-    : m_cache(4 * 1024)
+    : m_cache(primaryCacheBudgetKb())
     , m_trickplayCache(24 * 1024)
     , m_diskCache(diskCache)
 {

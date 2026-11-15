@@ -138,6 +138,7 @@ FocusScope {
         ReelTextField {
             id: searchField
             objectName: "searchField"
+            accessibleName: qsTr("Search")
 
             width: Math.min(parent.width, Theme.searchFieldMaxWidth)
             placeholderText: qsTr("Search movies, shows and episodes")

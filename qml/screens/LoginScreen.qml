@@ -60,6 +60,7 @@ Item {
             ReelTextField {
                 id: serverField
                 objectName: "serverField"
+                accessibleName: qsTr("Server")
                 width: parent.width
                 placeholderText: qsTr("http://localhost:8096")
                 inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
@@ -76,6 +77,7 @@ Item {
             ReelTextField {
                 id: usernameField
                 objectName: "usernameField"
+                accessibleName: qsTr("Username")
                 width: parent.width
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 onAccepted: passwordField.forceActiveFocus()
@@ -91,6 +93,7 @@ Item {
             ReelTextField {
                 id: passwordField
                 objectName: "passwordField"
+                accessibleName: qsTr("Password")
                 width: parent.width
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText

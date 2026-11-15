@@ -13,7 +13,12 @@ Item {
 
     implicitWidth: label.implicitWidth + Theme.space7 * 2
     implicitHeight: Theme.controlHeight
+    focusPolicy: Qt.StrongFocus
     activeFocusOnTab: focusPolicy !== Qt.NoFocus
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.focusable: true
+    Accessible.onPressAction: clicked()
 
     Rectangle {
         anchors.fill: parent

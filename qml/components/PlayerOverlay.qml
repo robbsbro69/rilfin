@@ -1228,29 +1228,29 @@ FocusScope {
             chosen(entries[currentIndex].index)
         }
 
-        Keys.onUpPressed: {
+        Keys.onUpPressed: (event) => {
             menu.currentIndex = Math.max(0, menu.currentIndex - 1)
             trackList.positionViewAtIndex(menu.currentIndex, ListView.Contain)
             event.accepted = true
         }
-        Keys.onDownPressed: {
+        Keys.onDownPressed: (event) => {
             menu.currentIndex = Math.min(menu.entries.length - 1, menu.currentIndex + 1)
             trackList.positionViewAtIndex(menu.currentIndex, ListView.Contain)
             event.accepted = true
         }
-        Keys.onReturnPressed: {
+        Keys.onReturnPressed: (event) => {
             menu.chooseCurrent()
             event.accepted = true
         }
-        Keys.onEnterPressed: {
+        Keys.onEnterPressed: (event) => {
             menu.chooseCurrent()
             event.accepted = true
         }
-        Keys.onEscapePressed: {
+        Keys.onEscapePressed: (event) => {
             menu.close()
             event.accepted = true
         }
-        Keys.onSpacePressed: {
+        Keys.onSpacePressed: (event) => {
             menu.chooseCurrent()
             event.accepted = true
         }

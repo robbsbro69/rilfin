@@ -98,10 +98,11 @@ When `REEL_TEST_CONTROL=1`, Reel listens on
 `$XDG_RUNTIME_DIR/reel-test-<pid>.sock` and answers one-line commands:
 `key`, `text`, `click`, `hover`, `pointer <action> <item> <x> <y>`,
 `screenshot`, `state`, `resize`, `wheel`, `frameStats`, `render`,
-`framePump`, `frameStatsReset`, `memoryTrim` and `logout`. `state` returns
-screen/focus, player state, open menus, seek-bar fractions, Home/grid scroll,
-themes, libraries, settings, image-cache counters, Home tile counts and
-RSS/PSS. Test instances get the Wayland app id
+`framePump`, `frameStatsReset`, `memoryTrim`, `accessibility <objectName>` and
+`logout`. `state` returns screen/focus, player state, open menus, seek-bar
+fractions, Home/grid scroll, themes, libraries, settings, image-cache counters,
+Home tile image counts and RSS/PSS. `key` accepts modifiers such as
+`Shift+Tab`, `Ctrl+A` and `Ctrl+V`. Test instances get the Wayland app id
 `reel-test`; the Python harness polls `hyprctl clients -j` for that class and
 PID, moves the window to workspace 9 silently (five attempts) and fails if it
 cannot.
@@ -146,10 +147,11 @@ nix develop -c python3 tests/ui_live.py <section> --binary result/bin/reel
 ```
 
 Sections: `library`, `search`, `settings`, `player`, `seekbar`, `scroll`,
-`focus`, `mpris`, `favorites`, `milestone3`, `milestone32`, `memory`. Some
-sections need a session D-Bus (`mpris`) or live trickplay/segment data for
+`focus`, `mpris`, `favorites`, `milestone3`, `milestone32`, `memory`, `ux`.
+Some sections need a session D-Bus (`mpris`) or live trickplay/segment data for
 their full path. `memory` checks the image-cache caps and a 20 s idle PSS
-growth bound.
+growth bound. `ux` checks accessibility roles/names, tab order, text editing,
+copy/paste and the hero/detail controls.
 
 `tests/mem_profile.py` samples `/proc/<pid>/smaps` at a fixed schedule,
 aggregates PSS/RSS by mapping category, writes raw snapshots and JSON under
@@ -161,14 +163,14 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
 ## Known issues
 
 - **Home idle memory is over target.** The latest Milestone 4 measurement is a
-  raw median of PSS 213,021 kB (208.0 MiB) and RSS 252,422 kB (246.5 MiB) at a
+  raw median of PSS 214,258 kB (209.2 MiB) and RSS 251,672 kB (245.8 MiB) at a
   Hyprland tiled size of 1900×1032 (1920×1080 requested), with the visible
-  hero/row artwork loaded (3–4 images; NVIDIA GTX 1650, OpenGL ES 3.2). After a
-  one-pass Home scroll loads 21 row images into the 4 MiB cache, the same
-  package measures PSS 223,970 kB (218.7 MiB) and RSS 263,372 kB (257.2 MiB).
-  The budget is PSS ≤ 200 MB. This is raw, measured and not normalised.
-  Remaining cost is mostly Qt Quick scene-graph/swapchain and NVIDIA driver
-  memory; further gains would need structural changes such as lazy-loading the
+  artwork loaded (3 images; NVIDIA GTX 1650, OpenGL ES 3.2). After a one-pass
+  Home scroll loads 21 row images into the 4 MiB cache, the same package
+  measures PSS 224,030 kB (218.8 MiB) and RSS 261,084 kB (254.9 MiB). The
+  budget is PSS ≤ 200 MB. This is raw, measured and not normalised. Remaining
+  cost is mostly Qt Quick scene-graph/swapchain and NVIDIA driver memory;
+  further gains would need structural changes such as lazy-loading the
   libmpv/FFmpeg plugin or removing SVG/Effects dependencies.
 - **Post-playback mappings stay resident.** After the first playback some
   libcuda/NVIDIA gpucomp/ffmpeg mappings remain until process exit, leaving PSS

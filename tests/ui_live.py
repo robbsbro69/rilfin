@@ -1052,6 +1052,83 @@ def milestone32_section(app: ReelApp) -> None:
     check("milestone 3.2 has no QML warnings", not warnings, warnings)
 
 
+def ux_section(app: ReelApp) -> None:
+    wait_home(app)
+    app.ctl.logout()
+    app.ctl.wait_for(lambda s: not s["auth"]["authenticated"], 15,
+                     description="login screen")
+    time.sleep(1)
+
+    for object_name, role, name, password in (
+            ("serverFieldInput", 42, "Server", False),
+            ("usernameFieldInput", 42, "Username", False),
+            ("passwordFieldInput", 42, "", True),
+            ("connectButton", 43, "Connect", False)):
+        info = app.ctl.send(f"accessibility {object_name}")
+        check(f"{object_name} accessibility", info.get("ok")
+              and info.get("role") == role and info.get("name") == name
+              and bool(info.get("passwordEdit")) == password, info)
+
+    app.ctl.click("usernameFieldInput")
+    app.ctl.send("text clip")
+    app.ctl.send("key Ctrl+A")
+    app.ctl.send("key Ctrl+C")
+    app.ctl.send("key Backspace")
+    app.ctl.send("key Ctrl+V")
+    time.sleep(0.3)
+    check("text field copy/paste", "clip" in app.ctl.state().get("focus", ""),
+          app.ctl.state().get("focus"))
+
+    app.ctl.click("usernameFieldInput")
+    app.ctl.send("text reel-user")
+    app.ctl.click("passwordFieldInput")
+    app.ctl.send("text reel-pass")
+    app.ctl.click("usernameFieldInput")
+    app.ctl.key("Tab")
+    time.sleep(0.2)
+    check("tab reaches password field",
+          "passwordFieldInput" in app.ctl.state().get("focus", ""),
+          app.ctl.state().get("focus"))
+    app.ctl.key("Tab")
+    time.sleep(0.2)
+    check("tab reaches enabled connect button",
+          "connectButton" in app.ctl.state().get("focus", ""),
+          app.ctl.state().get("focus"))
+    app.ctl.key("Shift+Tab")
+    time.sleep(0.2)
+    check("shift-tab returns to password field",
+          "passwordFieldInput" in app.ctl.state().get("focus", ""),
+          app.ctl.state().get("focus"))
+
+    for field in ("usernameFieldInput", "passwordFieldInput"):
+        app.ctl.click(field)
+        app.ctl.key("Ctrl+A")
+        app.ctl.key("Backspace")
+    app.ctl.login(os.environ["REEL_TEST_USER"], os.environ["REEL_TEST_PASS"])
+    app.ctl.wait_for(lambda s: s["auth"]["authenticated"] and not s["detailVisible"],
+                     45, 0.5, "home after login")
+    time.sleep(2)
+    hero = app.ctl.send("accessibility heroPlayButton")
+    check("hero play button accessibility", hero.get("ok")
+          and hero.get("role") == 43
+          and hero.get("name") in ("Play", "Resume"), hero)
+
+    state = open_hero_detail(app)
+    check("detail opened", state.get("detailVisible"))
+    back = app.ctl.send("accessibility detailBackButton")
+    check("detail back button accessibility", back.get("ok")
+          and back.get("role") == 43 and back.get("activeFocus") is not True, back)
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s["detailVisible"], 20, description="home back")
+
+    app.ctl.click("rail-search")
+    app.ctl.wait_for(lambda s: s["screen"] == "search", 15, description="search")
+    time.sleep(1)
+    search = app.ctl.send("accessibility searchFieldInput")
+    check("search field accessibility", search.get("ok")
+          and search.get("role") == 42 and search.get("name") == "Search", search)
+
+
 def memory_section(app: ReelApp) -> None:
     wait_home(app)
     app.ctl.resize(1920, 1080)
@@ -1093,7 +1170,7 @@ def main() -> int:
     parser.add_argument("section", nargs="?", default="library",
                         choices=["library", "search", "settings", "player", "scroll",
                                  "focus", "mpris", "favorites", "seekbar", "milestone3",
-                                 "milestone32", "memory"])
+                                 "milestone32", "memory", "ux"])
     parser.add_argument("--binary", type=Path,
                         default=Path(os.environ.get("REEL_BINARY", DEFAULT_BINARY)))
     args = parser.parse_args()
@@ -1124,6 +1201,8 @@ def main() -> int:
             milestone32_section(app)
         elif args.section == "memory":
             memory_section(app)
+        elif args.section == "ux":
+            ux_section(app)
     finally:
         app.close()
 

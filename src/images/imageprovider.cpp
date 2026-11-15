@@ -163,7 +163,7 @@ QString ErrorImageResponse::errorString() const
 }
 
 JellyfinImageProvider::JellyfinImageProvider(ImageDiskCache *diskCache)
-    : m_cache(16 * 1024)
+    : m_cache(4 * 1024)
     , m_trickplayCache(24 * 1024)
     , m_diskCache(diskCache)
 {
@@ -260,6 +260,7 @@ QQuickImageResponse *JellyfinImageProvider::requestImageResponse(const QString &
     const QByteArray authorization = ApiClient::makeAuthorizationHeader(
         auth.deviceId, auth.token, QStringLiteral(REEL_VERSION));
     const quint64 requestId = m_nextRequestId.fetch_add(1);
+    m_requests.fetch_add(1);
 
     auto *response = new JellyfinImageResponse(requestId, id, this, m_loader);
     QMetaObject::invokeMethod(
@@ -284,6 +285,14 @@ void JellyfinImageProvider::setAuth(const QString &serverUrl,
     m_auth.token = token;
     m_cache.clear();
     m_trickplayCache.clear();
+}
+
+void JellyfinImageProvider::noteFinished(bool ok)
+{
+    m_finished.fetch_add(1);
+    if (!ok) {
+        m_errors.fetch_add(1);
+    }
 }
 
 void JellyfinImageProvider::cacheImage(const QString &id, const QImage &image)
@@ -312,6 +321,22 @@ void JellyfinImageProvider::clearTrickplayCache()
     m_trickplayCache.clear();
 }
 
+JellyfinImageProvider::CacheStats JellyfinImageProvider::cacheStats() const
+{
+    QMutexLocker locker(&m_mutex);
+    CacheStats stats;
+    stats.costKb = m_cache.totalCost();
+    stats.count = m_cache.size();
+    stats.limitKb = m_cache.maxCost();
+    stats.trickplayCostKb = m_trickplayCache.totalCost();
+    stats.trickplayCount = m_trickplayCache.size();
+    stats.trickplayLimitKb = m_trickplayCache.maxCost();
+    stats.requests = m_requests.load();
+    stats.finished = m_finished.load();
+    stats.errors = m_errors.load();
+    return stats;
+}
+
 JellyfinImageResponse::JellyfinImageResponse(quint64 requestId,
                                              QString cacheKey,
                                              QPointer<JellyfinImageProvider> provider,
@@ -331,6 +356,9 @@ JellyfinImageResponse::JellyfinImageResponse(quint64 requestId,
                     if (m_provider) {
                         m_provider->cacheImage(m_cacheKey, image);
                     }
+                }
+                if (m_provider) {
+                    m_provider->noteFinished(!image.isNull());
                 }
                 emit finished();
             },

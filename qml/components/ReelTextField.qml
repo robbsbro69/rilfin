@@ -1,27 +1,92 @@
 import QtQuick
-import QtQuick.Controls
 import Reel
 
-TextField {
+Item {
     id: control
 
-    implicitHeight: Theme.controlHeight
-    color: Theme.textPrimary
-    placeholderTextColor: Theme.textTertiary
-    selectionColor: Theme.surfaceActive
-    selectedTextColor: Theme.textPrimary
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.bodySize
-    leftPadding: Theme.space4
-    rightPadding: Theme.space4
-    topPadding: Theme.space2
-    bottomPadding: Theme.space2
-    selectByMouse: true
+    property alias text: input.text
+    property alias cursorPosition: input.cursorPosition
+    property alias selectionStart: input.selectionStart
+    property alias selectionEnd: input.selectionEnd
+    property alias echoMode: input.echoMode
+    property alias inputMethodHints: input.inputMethodHints
+    property alias selectByMouse: input.selectByMouse
+    property alias font: input.font
+    property alias color: input.color
+    property alias selectionColor: input.selectionColor
+    property alias selectedTextColor: input.selectedTextColor
+    property string placeholderText: ""
+    readonly property bool hasActiveFocus: input.activeFocus
 
-    background: Rectangle {
+    signal accepted()
+    signal downPressed()
+    signal upPressed()
+    signal escapePressed()
+    signal returnPressed()
+
+    implicitWidth: implicitHeight * 4
+    implicitHeight: Theme.controlHeight
+
+    function forceActiveFocus() {
+        input.forceActiveFocus()
+    }
+
+    Rectangle {
+        id: background
+
+        anchors.fill: parent
         color: Theme.surface
         radius: Theme.radiusMedium
-        border.width: control.activeFocus ? Theme.focusRingWidth : Theme.hairlineWidth
-        border.color: control.activeFocus ? Theme.focus : Theme.line
+        border.width: input.activeFocus ? Theme.focusRingWidth : Theme.hairlineWidth
+        border.color: input.activeFocus ? Theme.focus : Theme.line
+    }
+
+    Text {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: input.leftPadding
+        anchors.rightMargin: input.rightPadding
+        text: control.placeholderText
+        visible: input.text.length === 0
+        color: Theme.textTertiary
+        font: input.font
+        elide: Text.ElideRight
+        maximumLineCount: 1
+    }
+
+    TextInput {
+        id: input
+
+        anchors.fill: parent
+        leftPadding: Theme.space4
+        rightPadding: Theme.space4
+        topPadding: Theme.space2
+        bottomPadding: Theme.space2
+        color: Theme.textPrimary
+        selectionColor: Theme.surfaceActive
+        selectedTextColor: Theme.textPrimary
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.bodySize
+        selectByMouse: true
+        clip: true
+
+        onAccepted: {
+            control.accepted()
+            control.returnPressed()
+        }
+
+        Keys.onDownPressed: (event) => {
+            control.downPressed()
+            event.accepted = true
+        }
+        Keys.onUpPressed: (event) => {
+            control.upPressed()
+            event.accepted = true
+        }
+        Keys.onEscapePressed: (event) => {
+            control.escapePressed()
+            event.accepted = true
+        }
     }
 }

@@ -14,7 +14,6 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Network
     Qml
     Quick
-    QuickControls2
     Svg
     DBus
 )
@@ -98,7 +97,6 @@ target_link_libraries(reel PRIVATE
     Qt6::Network
     Qt6::Qml
     Qt6::Quick
-    Qt6::QuickControls2
     Qt6::Svg
     Qt6::DBus
     MpvQt::MpvQt

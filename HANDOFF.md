@@ -51,9 +51,10 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 - `src/models/mediaitem.*` — typed metadata conversion from Jellyfin JSON.
 - `src/models/mediaitemmodel.*`, `src/models/latestrowsmodel.*` — poster grids
   and Home rows.
-- `src/images/imageprovider.*` — async `image://jellyfin/...` provider with an
-  in-memory `QCache`, a small worker pool and Authorization headers. Trickplay
-  tiles use a separate 24 MB in-memory cache cleared when playback stops.
+- `src/images/imageprovider.*` — async `image://jellyfin/...` provider with a
+  4 MiB in-memory decoded-image `QCache`, a small worker pool and Authorization
+  headers. Trickplay tiles use a separate 24 MB in-memory cache cleared when
+  playback stops. Test-control `state` exposes cache cost/count/limits.
 - `src/images/imagecache.*` — disk LRU cache at `$XDG_CACHE_HOME/reel/images`
   with a configurable byte limit and a Clear cache operation.
 - `src/images/iconprovider.*` — tinting SVG provider for the vendored Phosphor
@@ -97,9 +98,10 @@ When `REEL_TEST_CONTROL=1`, Reel listens on
 `$XDG_RUNTIME_DIR/reel-test-<pid>.sock` and answers one-line commands:
 `key`, `text`, `click`, `hover`, `pointer <action> <item> <x> <y>`,
 `screenshot`, `state`, `resize`, `wheel`, `frameStats`, `render`,
-`framePump`, `frameStatsReset` and `logout`. `state` returns screen/focus,
-player state, open menus, seek-bar fractions, Home/grid scroll, themes,
-libraries, settings and RSS/PSS. Test instances get the Wayland app id
+`framePump`, `frameStatsReset`, `memoryTrim` and `logout`. `state` returns
+screen/focus, player state, open menus, seek-bar fractions, Home/grid scroll,
+themes, libraries, settings, image-cache counters, Home tile counts and
+RSS/PSS. Test instances get the Wayland app id
 `reel-test`; the Python harness polls `hyprctl clients -j` for that class and
 PID, moves the window to workspace 9 silently (five attempts) and fails if it
 cannot.
@@ -144,18 +146,30 @@ nix develop -c python3 tests/ui_live.py <section> --binary result/bin/reel
 ```
 
 Sections: `library`, `search`, `settings`, `player`, `seekbar`, `scroll`,
-`focus`, `mpris`, `favorites`, `milestone3`, `milestone32`. Some sections need
-a session D-Bus (`mpris`) or live trickplay/segment data for their full path.
+`focus`, `mpris`, `favorites`, `milestone3`, `milestone32`, `memory`. Some
+sections need a session D-Bus (`mpris`) or live trickplay/segment data for
+their full path. `memory` checks the image-cache caps and a 20 s idle PSS
+growth bound.
+
+`tests/mem_profile.py` samples `/proc/<pid>/smaps` at a fixed schedule,
+aggregates PSS/RSS by mapping category, writes raw snapshots and JSON under
+`/tmp/opencode/mem`, and can optionally scroll Home once to load row artwork.
 
 Never read or copy `~/.config/reel/config.json`. Never use synthetic input or
 screenshot tools; drive the app through `tests/reelctl.py` only.
 
 ## Known issues
 
-- **Home idle memory is over target.** The latest Milestone 3.2 measurement is
-  PSS 240,318 kB (234.7 MiB) and RSS 298,964 kB (291.9 MiB) at 1920×1080 with
-  artwork loaded (NVIDIA GTX 1650, OpenGL ES 3.2). The budget is PSS ≤ 200 MB.
-  This is raw, measured and not normalised.
+- **Home idle memory is over target.** The latest Milestone 4 measurement is a
+  raw median of PSS 213,021 kB (208.0 MiB) and RSS 252,422 kB (246.5 MiB) at a
+  Hyprland tiled size of 1900×1032 (1920×1080 requested), with the visible
+  hero/row artwork loaded (3–4 images; NVIDIA GTX 1650, OpenGL ES 3.2). After a
+  one-pass Home scroll loads 21 row images into the 4 MiB cache, the same
+  package measures PSS 223,970 kB (218.7 MiB) and RSS 263,372 kB (257.2 MiB).
+  The budget is PSS ≤ 200 MB. This is raw, measured and not normalised.
+  Remaining cost is mostly Qt Quick scene-graph/swapchain and NVIDIA driver
+  memory; further gains would need structural changes such as lazy-loading the
+  libmpv/FFmpeg plugin or removing SVG/Effects dependencies.
 - **Post-playback mappings stay resident.** After the first playback some
   libcuda/NVIDIA gpucomp/ffmpeg mappings remain until process exit, leaving PSS
   roughly 45 MB above the Home baseline. Decoder buffers are freed and the
@@ -184,10 +198,14 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
 
 ## Prioritised roadmap
 
-1. **Memory reduction** — get Home idle PSS under 200 MB. Profile the biggest
-   mappings/memory consumers (GL driver, Qt Quick scene graph, image caches,
-   fonts) and add cheap wins such as smaller caches, texture size caps,
-   releasing idle image responses and deferring non-visible artwork.
+1. **Memory reduction (continued)** — the low-risk pass is done (depth/stencil
+   buffers removed, NVIDIA-only EGL vendor selection, QtQuick.Controls removed,
+   smaller atlas and image cache, allocator tuning), reducing Home idle PSS by
+   about 39 MB in the same environment. The remaining gap to 200 MB is mostly
+   Qt Quick scene-graph/swapchain and NVIDIA driver memory. Next structural
+   candidates: move libmpv/mpvqt behind a lazily loaded QML plugin (about
+   4–6 MB), drop the Svg/QuickEffects dependencies, and stop fontconfig from
+   loading the static Inter TTC.
 2. **Music library** — audio items, albums/artists, queue and a now-playing
    surface; reuse the existing API client, image cache and player reporting.
 3. **Collections and playlists screens** — browse box sets and playlists,

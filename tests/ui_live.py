@@ -82,7 +82,8 @@ def check(name: str, condition: object, detail: object = None) -> None:
 
 
 class ReelApp:
-    def __init__(self, binary: Path, extra_env: dict[str, str] | None = None):
+    def __init__(self, binary: Path, extra_env: dict[str, str] | None = None,
+                 config: dict | None = None):
         user = os.environ.get("REEL_TEST_USER", "")
         password = os.environ.get("REEL_TEST_PASS", "")
         if not user or not password:
@@ -98,6 +99,12 @@ class ReelApp:
         env["QT_ASSUME_STDERR_HAS_CONSOLE"] = "1"
         if extra_env:
             env.update(extra_env)
+        if config is not None:
+            config_dir = self.root / "config" / "reel"
+            config_dir.mkdir(parents=True)
+            config_path = config_dir / "config.json"
+            config_path.write_text(json.dumps(config))
+            config_path.chmod(0o600)
         self.log_path = self.root / "reel.log"
         self.log = open(self.log_path, "wb")
         self.proc = subprocess.Popen(
@@ -1045,12 +1052,48 @@ def milestone32_section(app: ReelApp) -> None:
     check("milestone 3.2 has no QML warnings", not warnings, warnings)
 
 
+def memory_section(app: ReelApp) -> None:
+    wait_home(app)
+    app.ctl.resize(1920, 1080)
+    time.sleep(3)
+    state = app.ctl.state()
+    cache = state.get("imageCache", {})
+    memory = state.get("memory", {})
+    check("image cache limit is 4 MiB", cache.get("limitKb") == 4 * 1024,
+          cache.get("limitKb"))
+    check("image cache stays within its limit",
+          cache.get("costKb", 0) <= cache.get("limitKb", 0), cache)
+    check("trickplay cache limit is 24 MiB", cache.get("trickplayLimitKb") == 24 * 1024,
+          cache.get("trickplayLimitKb"))
+    check("trickplay cache is empty while not playing",
+          cache.get("trickplayCostKb") == 0, cache)
+
+    before = memory.get("pssKb", 0)
+    time.sleep(20)
+    after_state = app.ctl.state()
+    after = after_state.get("memory", {}).get("pssKb", 0)
+    growth = after - before
+    print("PSS", before, "->", after, "growth", growth, "kB over 20 s")
+    check("idle PSS does not grow unbounded", growth < 20 * 1024, growth)
+
+    for _ in range(8):
+        app.ctl.send("wheel 0 -120 1")
+        time.sleep(0.15)
+    time.sleep(3)
+    state = app.ctl.state()
+    cache = state.get("imageCache", {})
+    check("image cache stays within its limit while scrolling",
+          cache.get("costKb", 0) <= cache.get("limitKb", 0), cache)
+    check("trickplay cache stays empty while scrolling",
+          cache.get("trickplayCostKb") == 0, cache)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("section", nargs="?", default="library",
                         choices=["library", "search", "settings", "player", "scroll",
                                  "focus", "mpris", "favorites", "seekbar", "milestone3",
-                                 "milestone32"])
+                                 "milestone32", "memory"])
     parser.add_argument("--binary", type=Path,
                         default=Path(os.environ.get("REEL_BINARY", DEFAULT_BINARY)))
     args = parser.parse_args()
@@ -1079,6 +1122,8 @@ def main() -> int:
             milestone3_section(app)
         elif args.section == "milestone32":
             milestone32_section(app)
+        elif args.section == "memory":
+            memory_section(app)
     finally:
         app.close()
 

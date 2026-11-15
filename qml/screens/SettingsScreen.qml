@@ -575,8 +575,8 @@ FocusScope {
                                     placeholderText: qsTr("File default")
                                     inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                                     onAccepted: root.saveAudioLanguage()
-                                    onActiveFocusChanged: {
-                                        if (!activeFocus) {
+                                    onHasActiveFocusChanged: {
+                                        if (!hasActiveFocus) {
                                             root.saveAudioLanguage()
                                         }
                                     }
@@ -603,8 +603,8 @@ FocusScope {
                                     placeholderText: qsTr("Subtitles off")
                                     inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                                     onAccepted: root.saveSubtitleLanguage()
-                                    onActiveFocusChanged: {
-                                        if (!activeFocus) {
+                                    onHasActiveFocusChanged: {
+                                        if (!hasActiveFocus) {
                                             root.saveSubtitleLanguage()
                                         }
                                     }
@@ -1345,10 +1345,10 @@ FocusScope {
             if (!root.ready) {
                 return
             }
-            if (!audioField.activeFocus) {
+            if (!audioField.hasActiveFocus) {
                 audioField.text = root.controller.preferredAudioLanguage
             }
-            if (!subtitleField.activeFocus) {
+            if (!subtitleField.hasActiveFocus) {
                 subtitleField.text = root.controller.preferredSubtitleLanguage
             }
         }

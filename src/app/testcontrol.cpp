@@ -3,6 +3,7 @@
 #include "backend.h"
 #include "core/authmanager.h"
 #include "core/playbackcontroller.h"
+#include "images/imageprovider.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -30,6 +31,10 @@
 
 #include <cstdio>
 #include <utility>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace {
 
@@ -321,6 +326,12 @@ void TestControl::handleCommand(QLocalSocket *socket, const QString &line)
         const bool enabled = value.isEmpty() || value == QStringLiteral("1")
             || value == QStringLiteral("on") || value == QStringLiteral("true");
         reply = framePumpCommand(enabled);
+    } else if (command == QStringLiteral("memoryTrim")) {
+#if defined(__GLIBC__)
+        malloc_trim(0);
+#endif
+        reply = memoryObject();
+        reply.insert(QStringLiteral("ok"), true);
     } else if (command == QStringLiteral("logout")) {
         reply = logoutCommand();
     } else {
@@ -762,6 +773,49 @@ QJsonObject TestControl::stateObject() const
                      ? QString::fromLatin1(win->activeFocusItem()->metaObject()->className())
                      : QString());
     state.insert(QStringLiteral("memory"), memoryObject());
+
+    int tileCount = 0;
+    int tileSourceCount = 0;
+    int tileVisibleCount = 0;
+    const auto countTiles = [&](auto &&self, QQuickItem *item) -> void {
+        if (!item) {
+            return;
+        }
+        if (item->objectName().startsWith(QStringLiteral("tile-"))) {
+            ++tileCount;
+            if (!item->property("imageSource").toString().isEmpty()) {
+                ++tileSourceCount;
+            }
+            if (item->isVisible()) {
+                ++tileVisibleCount;
+            }
+        }
+        for (QQuickItem *child : item->childItems()) {
+            self(self, child);
+        }
+    };
+    countTiles(countTiles, win->contentItem());
+    QJsonObject tiles;
+    tiles.insert(QStringLiteral("count"), tileCount);
+    tiles.insert(QStringLiteral("withSource"), tileSourceCount);
+    tiles.insert(QStringLiteral("visible"), tileVisibleCount);
+    state.insert(QStringLiteral("tiles"), tiles);
+
+    if (m_backend && m_backend->imageProvider()) {
+        const JellyfinImageProvider::CacheStats stats =
+            m_backend->imageProvider()->cacheStats();
+        QJsonObject cache;
+        cache.insert(QStringLiteral("costKb"), stats.costKb);
+        cache.insert(QStringLiteral("count"), stats.count);
+        cache.insert(QStringLiteral("limitKb"), stats.limitKb);
+        cache.insert(QStringLiteral("trickplayCostKb"), stats.trickplayCostKb);
+        cache.insert(QStringLiteral("trickplayCount"), stats.trickplayCount);
+        cache.insert(QStringLiteral("trickplayLimitKb"), stats.trickplayLimitKb);
+        cache.insert(QStringLiteral("requests"), stats.requests);
+        cache.insert(QStringLiteral("finished"), stats.finished);
+        cache.insert(QStringLiteral("errors"), stats.errors);
+        state.insert(QStringLiteral("imageCache"), cache);
+    }
 
     if (QQuickItem *homeFlick = findItem(QStringLiteral("homeFlickable"))) {
         QJsonObject scroll;

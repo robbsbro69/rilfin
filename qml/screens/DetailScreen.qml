@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Effects
 import Reel
 
@@ -1494,9 +1493,49 @@ FocusScope {
             }
         }
 
-        ToolTip.visible: mouse.containsMouse
-        ToolTip.text: control.label
-        ToolTip.delay: 400
+        Rectangle {
+            id: tooltip
+
+            readonly property bool shown: delayTimer.armed && mouse.containsMouse
+                && control.label !== ""
+
+            anchors.top: parent.bottom
+            anchors.topMargin: Theme.space2
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: tooltipText.implicitWidth + Theme.space4 * 2
+            height: Theme.space6
+            radius: Theme.radiusMedium
+            color: Theme.surfaceRaised
+            border.width: Theme.hairlineWidth
+            border.color: Theme.line
+            visible: shown
+            z: 100
+
+            Text {
+                id: tooltipText
+
+                anchors.centerIn: parent
+                text: control.label
+                color: Theme.textPrimary
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.captionSize
+            }
+        }
+
+        Timer {
+            id: delayTimer
+
+            property bool armed: false
+
+            interval: 400
+            running: mouse.containsMouse
+            onTriggered: armed = true
+            onRunningChanged: {
+                if (!running) {
+                    armed = false
+                }
+            }
+        }
 
         MouseArea {
             id: mouse

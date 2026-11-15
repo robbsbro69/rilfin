@@ -142,10 +142,10 @@ FocusScope {
             width: Math.min(parent.width, Theme.searchFieldMaxWidth)
             placeholderText: qsTr("Search movies, shows and episodes")
             inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-            Keys.onDownPressed: root.focusGrid()
-            Keys.onUpPressed: root.focusGrid()
-            Keys.onEscapePressed: root.requestRailFocus()
-            Keys.onReturnPressed: {
+            onDownPressed: root.focusGrid()
+            onUpPressed: root.focusGrid()
+            onEscapePressed: root.requestRailFocus()
+            onReturnPressed: {
                 if (root.controller.resultCount > 0) {
                     root.focusGrid()
                     root.activateItem(0)
@@ -153,8 +153,8 @@ FocusScope {
             }
 
             onTextChanged: root.controller.setQuery(text)
-            onActiveFocusChanged: {
-                if (activeFocus) {
+            onHasActiveFocusChanged: {
+                if (hasActiveFocus) {
                     root.gridFocused = false
                 }
             }

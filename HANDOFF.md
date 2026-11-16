@@ -16,7 +16,9 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
   `ImageDiskCache`, `ApiClient`, all controllers, `MprisController` and the
   Jellyfin image provider. Exposed to QML as the `app` context property.
 - `src/app/mpriscontroller.*` — exports `org.mpris.MediaPlayer2.reel` on the
-  session bus and caches artwork under `$XDG_CACHE_HOME/reel/mpris`.
+  session bus and caches artwork under `$XDG_CACHE_HOME/reel/mpris`. Test
+  instances use `org.mpris.MediaPlayer2.reel.test.p<pid>` so they cannot
+  collide with a real Reel instance.
 - `src/app/testcontrol.*` — test-only `QLocalServer` on
   `$XDG_RUNTIME_DIR/reel-test-<pid>.sock`; see the test section below.
 
@@ -38,9 +40,9 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
   (`/Items?personIds=...&recursive=true`).
 - `src/core/librarycontroller.*` — paged `/Items` grid with sort/filter state.
 - `src/core/searchcontroller.*` — 250 ms debounce, stale-request cancellation.
-- `src/core/settingscontroller.*` — preferences (languages, cache limit, theme,
-  accent, scale, poster size, corners, dimming, motion, scroll speed, MPRIS)
-  and the resolved `ThemePalette`.
+- `src/core/settingscontroller.*` — preferences (languages, playback quality,
+  direct-play-only, cache limit, theme, accent, scale, poster size, corners,
+  dimming, motion, scroll speed, MPRIS) and the resolved `ThemePalette`.
 - `src/core/playbackcontroller.*` — see below. `trickplay.*` and
   `mediasegments.*` contain the parsing/selection logic as testable plain C++.
 - `src/core/themepalette.*` — official colour sets for the eight themes, accent
@@ -64,14 +66,17 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 
 - `src/player/mpvitem.*` — `MpvAbstractItem` subclass that exposes mpv state
   to QML (position, duration, tracks, volume, video size, dropped frames).
-- `src/core/playbackcontroller.cpp` — requests `/Items/{id}/PlaybackInfo`,
-  chooses local file vs `/Videos/{id}/stream?static=true`, sets up mpv through
-  `mpvqt` (`vo=libmpv`, `hwdec=auto-safe`, OpenGL), maps Jellyfin audio and
-  subtitle streams to mpv track ids, handles external subtitle URLs, resume,
-  preferred languages, Skip intro/credits and Up Next, and reports
-  `/Sessions/Playing`, `/Progress`, `/Stopped` with the PlaySessionId and
-  MediaSourceId. Stream/subtitle auth goes through mpv `http-header-fields`,
-  never query parameters.
+- `src/core/playbackcontroller.cpp` — POSTs `/Items/{id}/PlaybackInfo` with a
+  DLNA `DeviceProfile`, chooses direct play (local file or static stream),
+  direct stream or HLS transcode, sets up mpv through `mpvqt` (`vo=libmpv`,
+  `hwdec=auto-safe`, OpenGL), maps Jellyfin audio and subtitle streams to mpv
+  track ids, handles external subtitle URLs, resume, preferred languages,
+  Skip intro/credits and Up Next, and reports `/Sessions/Playing`, `/Progress`,
+  `/Stopped` with the PlaySessionId, MediaSourceId and PlayMethod.
+  Stream/subtitle/transcode auth goes through mpv `http-header-fields`, never
+  query parameters; an `api_key` in a server transcode URL is stripped.
+- `src/core/playbackprofiles.*` — quality presets, DeviceProfile construction,
+  direct/direct-stream/transcode selection and transcode URL sanitisation.
 - The player overlay is a `Loader` that only instantiates while playback is
   active, so mpv and the hardware decoder are not created at startup.
 
@@ -120,6 +125,8 @@ C++ suites (`nix develop -c bash -c 'cmake -B build -G Ninja
 | `build/reel_segments_test` | no |
 | `build/reel_trickplay_test` | no |
 | `build/reel_theme_test` | no |
+| `build/reel_playback_test` | no |
+| `build/reel_playback_live_test` | yes |
 
 Live C++ tests require a throwaway Jellyfin account in `REEL_TEST_USER` and
 `REEL_TEST_PASS` (exported in the environment, never echoed). They reuse the
@@ -137,6 +144,8 @@ nix develop -c build/reel_person_live_test
 nix develop -c build/reel_segments_test
 nix develop -c build/reel_trickplay_test
 nix develop -c build/reel_theme_test
+nix develop -c build/reel_playback_test
+nix develop -c build/reel_playback_live_test
 ```
 
 UI suite (fresh XDG config/cache, logs in with the test account, logs out in
@@ -148,7 +157,7 @@ nix develop -c python3 tests/ui_live.py <section> --binary result/bin/reel
 
 Sections: `library`, `search`, `settings`, `player`, `seekbar`, `scroll`,
 `focus`, `mpris`, `favorites`, `milestone3`, `milestone32`, `memory`, `ux`,
-`images`.
+`images`, `playbackParity`.
 Some sections need a session D-Bus (`mpris`) or live trickplay/segment data for
 their full path. `memory` checks the image-cache caps and a 20 s idle PSS
 growth bound. `ux` checks accessibility roles/names, tab order, text editing,
@@ -185,8 +194,10 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
 - **No trickplay or MediaSegments data on the current server.** Seek-preview
   thumbnails and Skip intro/credits are implemented and unit-tested but the
   empty-server fallbacks are what the live tests exercise here.
-- **Direct play only.** Videos with codecs mpv cannot direct-play are not
-  transcoded in this milestone.
+- **Transcoding depends on the server.** Quality presets ask Jellyfin for an
+  HLS transcode when the file is above the limit or incompatible. Direct play
+  only mode refuses those items. The test server has no multi-version items, so
+  the media-source/version picker could not be exercised live.
 - **Remote trailers.** Web-page trailer URLs need an external resolver such as
   yt-dlp in mpv; direct video URLs work. Credentials are never sent to
   external hosts.
@@ -200,7 +211,8 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
   and the clock advance, so the player UI test checks hardware decode only when
   the window is exposed.
 - **MPRIS tests** need a session D-Bus and `busctl`; the service is registered
-  only while the Settings toggle is on.
+  only while the Settings toggle is on. Test instances use a PID-specific
+  service name.
 - **Test credentials** must come from `REEL_TEST_USER` / `REEL_TEST_PASS`.
   Agents must stop rather than work around missing credentials.
 
@@ -222,9 +234,9 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
    switching and isolated caches, without mixing tokens or artwork.
 5. **Offline downloads** — queue direct-play files, track progress and play
    downloaded media without the server, then sync playback position.
-6. **Transcoding fallback** — request a Jellyfin transcode only when direct
-   play is unsupported, with clear quality/bandwidth controls and correct
-   playback reporting.
+6. **Playback parity** — continue Milestone 5 with audio passthrough, HDR tone
+   mapping, playback speed, subtitle delay/styling/search, chapters and a
+   media-source/version picker.
 7. **Android and remote control** — a companion remote/second-screen path
    (network control of an existing session), keeping the desktop client the
    source of truth and avoiding a second player stack.

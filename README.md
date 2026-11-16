@@ -40,6 +40,9 @@ that feels like a premium streaming app while staying light on memory.
 **Watch**
 - Direct play through libmpv with hardware decoding (`hwdec=auto-safe`, e.g.
   NVDEC / VA-API)
+- Quality presets from Auto down to 480p, with automatic server-side
+  transcoding when a file is too large or incompatible, plus a Direct play only
+  mode
 - Plays the file straight from disk when Reel runs on the same machine as the
   server, and streams otherwise
 - Resume, watched state and progress sync with every other Jellyfin client
@@ -171,8 +174,9 @@ Some features need support on the Jellyfin side:
 
 Without them, Reel simply hides those features.
 
-> Reel currently uses direct play only. Files must be in a format mpv can play
-> (which covers almost everything); there is no transcoding fallback yet.
+> Reel prefers direct play and only asks Jellyfin to transcode when you pick a
+> lower quality or the file is incompatible. Transcoding uses your server's CPU
+> or GPU, so Direct play only is available in Settings if you want to avoid it.
 
 ## Privacy
 
@@ -215,7 +219,8 @@ and roadmap.
 - Music library and player
 - Collections and playlists screens
 - Multiple servers and user profiles
-- Transcoding fallback for unsupported formats
+- Remaining playback parity: audio passthrough, HDR tone mapping, speed,
+  subtitle controls and chapters
 - Offline downloads
 
 ## Credits

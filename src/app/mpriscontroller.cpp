@@ -8,6 +8,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -23,6 +24,15 @@
 namespace {
 
 constexpr double microsecondsPerSecond = 1000000.0;
+
+QString serviceName()
+{
+    if (qEnvironmentVariable("REEL_TEST_CONTROL") == QStringLiteral("1")) {
+        return QStringLiteral("org.mpris.MediaPlayer2.reel.test.p%1")
+            .arg(QCoreApplication::applicationPid());
+    }
+    return QStringLiteral("org.mpris.MediaPlayer2.reel");
+}
 
 QString artworkCacheDirectory()
 {
@@ -394,13 +404,13 @@ void MprisController::updateRegistration()
                                 QDBusConnection::ExportAdaptors)) {
             return;
         }
-        if (!bus.registerService(QStringLiteral("org.mpris.MediaPlayer2.reel"))) {
+        if (!bus.registerService(serviceName())) {
             bus.unregisterObject(QStringLiteral("/org/mpris/MediaPlayer2"));
             return;
         }
         m_registered = true;
     } else {
-        bus.unregisterService(QStringLiteral("org.mpris.MediaPlayer2.reel"));
+        bus.unregisterService(serviceName());
         bus.unregisterObject(QStringLiteral("/org/mpris/MediaPlayer2"));
         m_registered = false;
     }

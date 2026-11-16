@@ -16,6 +16,8 @@ class ConfigStore : public QObject
     Q_PROPERTY(QString preferredSubtitleLanguage READ preferredSubtitleLanguage WRITE setPreferredSubtitleLanguage NOTIFY preferredSubtitleLanguageChanged)
     Q_PROPERTY(int imageCacheLimitMb READ imageCacheLimitMb WRITE setImageCacheLimitMb NOTIFY imageCacheLimitMbChanged)
     Q_PROPERTY(bool showInMediaControls READ showInMediaControls WRITE setShowInMediaControls NOTIFY showInMediaControlsChanged)
+    Q_PROPERTY(QString playbackQuality READ playbackQuality WRITE setPlaybackQuality NOTIFY playbackQualityChanged)
+    Q_PROPERTY(bool directPlayOnly READ isDirectPlayOnly WRITE setDirectPlayOnly NOTIFY directPlayOnlyChanged)
     Q_PROPERTY(QStringList hiddenLibraryIds READ hiddenLibraryIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QStringList libraryOrderIds READ libraryOrderIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QVariantMap libraryIcons READ libraryIcons NOTIFY libraryPreferencesChanged)
@@ -52,6 +54,10 @@ public:
     void setImageCacheLimitMb(int megabytes);
     bool showInMediaControls() const;
     void setShowInMediaControls(bool show);
+    QString playbackQuality() const;
+    void setPlaybackQuality(const QString &quality);
+    bool isDirectPlayOnly() const;
+    void setDirectPlayOnly(bool directPlayOnly);
 
     QStringList hiddenLibraryIds() const;
     void setHiddenLibraryIds(const QStringList &ids);
@@ -97,6 +103,8 @@ signals:
     void preferredSubtitleLanguageChanged();
     void imageCacheLimitMbChanged();
     void showInMediaControlsChanged();
+    void playbackQualityChanged();
+    void directPlayOnlyChanged();
     void libraryPreferencesChanged();
     void appearanceChanged();
 
@@ -114,6 +122,8 @@ private:
     QString m_preferredSubtitleLanguage;
     int m_imageCacheLimitMb = 512;
     bool m_showInMediaControls = true;
+    QString m_playbackQuality = QStringLiteral("auto");
+    bool m_directPlayOnly = false;
     QStringList m_hiddenLibraryIds;
     QStringList m_libraryOrderIds;
     QVariantMap m_libraryIcons;

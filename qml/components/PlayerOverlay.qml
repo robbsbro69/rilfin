@@ -15,7 +15,8 @@ FocusScope {
     property bool statsVisible: false
     readonly property bool audioMenuOpen: audioMenu.opened
     readonly property bool subtitleMenuOpen: subtitleMenu.opened
-    readonly property bool menuOpen: audioMenuOpen || subtitleMenuOpen
+    readonly property bool qualityMenuOpen: qualityMenu.opened
+    readonly property bool menuOpen: audioMenuOpen || subtitleMenuOpen || qualityMenuOpen
         || helpVisible || statsVisible
 
     visible: player.active
@@ -94,6 +95,35 @@ FocusScope {
     function closeMenus() {
         audioMenu.close()
         subtitleMenu.close()
+        qualityMenu.close()
+    }
+
+    function qualityIndex() {
+        const options = root.player.qualityOptions || []
+        for (let i = 0; i < options.length; ++i) {
+            if (options[i].value === root.player.playbackQuality) {
+                return i
+            }
+        }
+        return 0
+    }
+
+    function openQualityMenu() {
+        const options = root.player.qualityOptions || []
+        if (options.length === 0) {
+            return
+        }
+        audioMenu.close()
+        subtitleMenu.close()
+        const list = []
+        for (let i = 0; i < options.length; ++i) {
+            list.push({
+                index: i,
+                label: options[i].label,
+                current: options[i].value === root.player.playbackQuality
+            })
+        }
+        qualityMenu.openEntries(list, root.qualityIndex(), qsTr("Playback quality"))
     }
 
     function toggleHelp() {
@@ -125,6 +155,7 @@ FocusScope {
             return
         }
         subtitleMenu.close()
+        qualityMenu.close()
         audioMenu.openWith(root.player.audioTracks,
                            root.player.audioTrackIndex, false, qsTr("Audio"))
     }
@@ -132,6 +163,7 @@ FocusScope {
     function openSubtitleMenu() {
         subtitleMenu.close()
         audioMenu.close()
+        qualityMenu.close()
         subtitleMenu.openWith(root.player.subtitleTracks,
                               root.player.subtitleTrackIndex, true, qsTr("Subtitles"))
     }
@@ -584,6 +616,14 @@ FocusScope {
                     }
                 }
 
+                PlayerTrackButton {
+                    id: qualityButton
+                    objectName: "qualityButton"
+                    iconName: "monitor-play"
+                    label: root.player.qualityLabel
+                    onClicked: root.qualityMenuOpen ? qualityMenu.close() : root.openQualityMenu()
+                }
+
                 PlayerIconButton {
                     objectName: "helpButton"
                     iconName: "help-circle"
@@ -705,6 +745,19 @@ FocusScope {
         }
     }
 
+    TrackMenu {
+        id: qualityMenu
+        menuName: "quality"
+        anchorItem: qualityButton
+        onChosen: (index) => {
+            const options = root.player.qualityOptions || []
+            if (index >= 0 && index < options.length) {
+                root.player.setPlaybackQuality(options[index].value)
+            }
+            close()
+        }
+    }
+
     Rectangle {
         id: helpCard
 
@@ -802,9 +855,17 @@ FocusScope {
                 : ""
             const video = [root.player.videoCodec, resolution]
                 .filter(function(value) { return value !== "" }).join(" · ")
+            const sourceLabels = {
+                "DirectPlay": qsTr("Direct play"),
+                "DirectStream": qsTr("Direct stream"),
+                "Transcode": qsTr("Transcode")
+            }
+            const source = root.player.badge === "LOCAL"
+                ? qsTr("Local")
+                : (sourceLabels[root.player.playMethod] || qsTr("Stream"))
             const rows = [
-                { label: qsTr("Source"),
-                  value: root.player.badge === "LOCAL" ? qsTr("Local") : qsTr("Stream") },
+                { label: qsTr("Source"), value: source },
+                { label: qsTr("Quality"), value: root.player.qualityLabel },
                 { label: qsTr("Hardware decode"),
                   value: root.player.hwdec !== "" ? root.player.hwdec : qsTr("None") },
                 { label: qsTr("Video"),
@@ -1181,6 +1242,22 @@ FocusScope {
                        anchorItem.mapToItem(root, 0, 0).y - height - Theme.space2)
             : 0
 
+        function openEntries(list, selectedIndex, title) {
+            if (!list || list.length === 0) {
+                return
+            }
+            entries = list
+            heading = title
+            currentIndex = selectedIndex >= 0 && selectedIndex < list.length
+                ? selectedIndex
+                : 0
+            opened = true
+            Qt.callLater(function() {
+                menu.forceActiveFocus()
+                trackList.positionViewAtIndex(menu.currentIndex, ListView.Contain)
+            })
+        }
+
         function openWith(tracks, current, includeOff, title) {
             const list = []
             if (includeOff) {
@@ -1196,20 +1273,14 @@ FocusScope {
             if (list.length === 0) {
                 return
             }
-            entries = list
-            heading = title
-            currentIndex = 0
+            let selected = 0
             for (let j = 0; j < list.length; ++j) {
                 if (list[j].current) {
-                    currentIndex = j
+                    selected = j
                     break
                 }
             }
-            opened = true
-            Qt.callLater(function() {
-                menu.forceActiveFocus()
-                trackList.positionViewAtIndex(menu.currentIndex, ListView.Contain)
-            })
+            openEntries(list, selected, title)
         }
 
         function close() {

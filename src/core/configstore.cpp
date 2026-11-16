@@ -1,5 +1,6 @@
 #include "configstore.h"
 
+#include "playbackprofiles.h"
 #include "themepalette.h"
 
 #include <QDebug>
@@ -409,6 +410,37 @@ void ConfigStore::setShowInMediaControls(bool show)
     emit showInMediaControlsChanged();
 }
 
+QString ConfigStore::playbackQuality() const
+{
+    return m_playbackQuality;
+}
+
+void ConfigStore::setPlaybackQuality(const QString &quality)
+{
+    const QString normalized = isPlaybackQualityId(quality)
+        ? quality
+        : defaultPlaybackQualityId();
+    if (m_playbackQuality == normalized) {
+        return;
+    }
+    m_playbackQuality = normalized;
+    emit playbackQualityChanged();
+}
+
+bool ConfigStore::isDirectPlayOnly() const
+{
+    return m_directPlayOnly;
+}
+
+void ConfigStore::setDirectPlayOnly(bool directPlayOnly)
+{
+    if (m_directPlayOnly == directPlayOnly) {
+        return;
+    }
+    m_directPlayOnly = directPlayOnly;
+    emit directPlayOnlyChanged();
+}
+
 QString ConfigStore::ensureDeviceId()
 {
     if (m_deviceId.isEmpty()) {
@@ -476,6 +508,8 @@ bool ConfigStore::save(QString *errorMessage)
     object.insert(QStringLiteral("preferredSubtitleLanguage"), m_preferredSubtitleLanguage);
     object.insert(QStringLiteral("imageCacheLimitMb"), m_imageCacheLimitMb);
     object.insert(QStringLiteral("showInMediaControls"), m_showInMediaControls);
+    object.insert(QStringLiteral("playbackQuality"), m_playbackQuality);
+    object.insert(QStringLiteral("directPlayOnly"), m_directPlayOnly);
     object.insert(QStringLiteral("hiddenLibraryIds"), QJsonArray::fromStringList(m_hiddenLibraryIds));
     object.insert(QStringLiteral("libraryOrderIds"), QJsonArray::fromStringList(m_libraryOrderIds));
     object.insert(QStringLiteral("libraryIcons"), QJsonObject::fromVariantMap(m_libraryIcons));
@@ -551,6 +585,12 @@ void ConfigStore::apply(const QJsonObject &object)
     m_imageCacheLimitMb = qBound(32, limit, 4096);
     m_showInMediaControls =
         object.value(QStringLiteral("showInMediaControls")).toBool(true);
+    const QString quality =
+        object.value(QStringLiteral("playbackQuality")).toString().trimmed().toLower();
+    m_playbackQuality = isPlaybackQualityId(quality)
+        ? quality
+        : defaultPlaybackQualityId();
+    m_directPlayOnly = object.value(QStringLiteral("directPlayOnly")).toBool(false);
     m_hiddenLibraryIds.clear();
     for (const QJsonValue &value :
          object.value(QStringLiteral("hiddenLibraryIds")).toArray()) {

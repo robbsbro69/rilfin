@@ -38,6 +38,8 @@ add_library(reel_core STATIC
     src/core/mediasegments.h
     src/core/personcontroller.cpp
     src/core/personcontroller.h
+    src/core/playbackprofiles.cpp
+    src/core/playbackprofiles.h
     src/core/searchcontroller.cpp
     src/core/searchcontroller.h
     src/core/settingscontroller.cpp
@@ -250,6 +252,12 @@ if(REEL_BUILD_TESTS)
 
     add_executable(reel_theme_test tests/theme_test.cpp)
     target_link_libraries(reel_theme_test PRIVATE reel_core)
+
+    add_executable(reel_playback_test tests/playback_test.cpp)
+    target_link_libraries(reel_playback_test PRIVATE reel_core)
+
+    add_executable(reel_playback_live_test tests/playback_live.cpp)
+    target_link_libraries(reel_playback_live_test PRIVATE reel_core)
 endif()
 
 install(TARGETS reel

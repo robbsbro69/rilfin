@@ -52,6 +52,13 @@ class PlaybackController : public QObject
     Q_PROPERTY(QString artworkImageType READ artworkImageType NOTIFY metadataChanged)
     Q_PROPERTY(bool trickplayAvailable READ isTrickplayAvailable NOTIFY trickplayChanged)
     Q_PROPERTY(QVariantMap trickplayInfo READ trickplayInfo NOTIFY trickplayChanged)
+    Q_PROPERTY(QString playbackQuality READ playbackQuality NOTIFY qualityChanged)
+    Q_PROPERTY(QString qualityLabel READ qualityLabel NOTIFY qualityChanged)
+    Q_PROPERTY(QVariantList qualityOptions READ qualityOptions CONSTANT)
+    Q_PROPERTY(QString playMethod READ playMethod NOTIFY playbackMethodChanged)
+    Q_PROPERTY(bool transcoded READ isTranscoded NOTIFY playbackMethodChanged)
+    Q_PROPERTY(int sourceBitrate READ sourceBitrate NOTIFY playbackMethodChanged)
+    Q_PROPERTY(QString transcodeReason READ transcodeReason NOTIFY playbackMethodChanged)
 
 public:
     explicit PlaybackController(ConfigStore *config, ApiClient *api, QObject *parent = nullptr);
@@ -90,6 +97,13 @@ public:
     QString artworkImageType() const;
     bool isTrickplayAvailable() const;
     QVariantMap trickplayInfo() const;
+    QString playbackQuality() const;
+    QString qualityLabel() const;
+    QVariantList qualityOptions() const;
+    QString playMethod() const;
+    bool isTranscoded() const;
+    int sourceBitrate() const;
+    QString transcodeReason() const;
 
     Q_INVOKABLE void attachVideo(QObject *item);
     Q_INVOKABLE void play(const QString &itemId, qint64 startTicks);
@@ -106,6 +120,7 @@ public:
     Q_INVOKABLE void cycleSubtitles();
     Q_INVOKABLE void selectAudio(int index);
     Q_INVOKABLE void selectSubtitle(int index);
+    Q_INVOKABLE void setPlaybackQuality(const QString &quality);
     Q_INVOKABLE void playNext();
     Q_INVOKABLE void cancelUpNext();
     Q_INVOKABLE void skipSegment();
@@ -128,6 +143,8 @@ signals:
     void upNextSecondsChanged();
     void skipChanged();
     void trickplayChanged();
+    void qualityChanged();
+    void playbackMethodChanged();
     void finished();
 
 private:
@@ -154,9 +171,18 @@ private:
         QString name;
         QVector<Stream> streams;
         bool playLocal = false;
+        bool supportsDirectPlay = false;
+        bool supportsDirectStream = false;
+        bool supportsTranscoding = false;
+        QString transcodingUrl;
+        QString transcodingProtocol;
+        QString transcodingContainer;
+        QString playMethod;
+        int bitrate = 0;
     };
 
     void resetState();
+    void startItem(const QString &itemId, qint64 startTicks, bool forceTranscode);
     void fetchItemAndPlaybackInfo(int generation);
     void startPlayback(int generation);
     void configureMpv();
@@ -206,7 +232,8 @@ private:
                                       bool paused,
                                       int volume,
                                       int audioIndex,
-                                      int subtitleIndex);
+                                      int subtitleIndex,
+                                      const QString &method);
     static QString streamLanguage(const QJsonObject &stream);
     static QString languageDisplayName(const QString &code);
     static QString streamTitle(const QJsonObject &stream);
@@ -235,9 +262,12 @@ private:
     QString m_videoCodec;
     QString m_audioCodec;
     QString m_nextEpisodeId;
+    QString m_playMethod;
+    QString m_transcodeReason;
     int m_videoWidth = 0;
     int m_videoHeight = 0;
     int m_droppedFrames = -1;
+    int m_sourceBitrate = 0;
 
     QVariantMap m_upNext;
     QVector<MediaSegment> m_segments;
@@ -268,6 +298,7 @@ private:
     bool m_stopping = false;
     bool m_finishedEmitted = false;
     bool m_awaitingVideo = false;
+    bool m_forceTranscode = false;
     bool m_skipVisible = false;
     bool m_creditsTriggered = false;
     bool m_trickplayAvailable = false;

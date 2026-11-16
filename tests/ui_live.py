@@ -260,18 +260,22 @@ def focus_section(app: ReelApp) -> None:
           app.ctl.state().get("homeFocusRow"))
 
 
+def mpris_service(app: ReelApp) -> str:
+    return f"org.mpris.MediaPlayer2.reel.test.p{app.proc.pid}"
+
+
 def mpris_get(app: ReelApp, interface: str, prop: str) -> str:
     result = subprocess.run(
         ["busctl", "--user", "--no-pager", "get-property",
-         "org.mpris.MediaPlayer2.reel", "/org/mpris/MediaPlayer2",
+         mpris_service(app), "/org/mpris/MediaPlayer2",
          interface, prop],
         capture_output=True, text=True, timeout=10)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def mpris_available() -> bool:
+def mpris_available(app: ReelApp) -> bool:
     result = subprocess.run(
-        ["busctl", "--user", "--no-pager", "status", "org.mpris.MediaPlayer2.reel"],
+        ["busctl", "--user", "--no-pager", "status", mpris_service(app)],
         capture_output=True, text=True, timeout=10)
     return result.returncode == 0
 
@@ -339,7 +343,7 @@ def favorites_section(app: ReelApp) -> None:
 
 def mpris_section(app: ReelApp) -> None:
     wait_home(app)
-    check("MPRIS service is registered by default", mpris_available())
+    check("MPRIS service is registered by default", mpris_available(app))
     check("MPRIS identity", mpris_get(app, "org.mpris.MediaPlayer2", "Identity") == 's "Reel"',
           mpris_get(app, "org.mpris.MediaPlayer2", "Identity"))
     check("MPRIS starts stopped",
@@ -356,17 +360,17 @@ def mpris_section(app: ReelApp) -> None:
     app.ctl.wait_for(lambda s: not s["settings"]["showInMediaControls"], 10,
                      description="media controls off")
     deadline = time.time() + 5
-    while mpris_available() and time.time() < deadline:
+    while mpris_available(app) and time.time() < deadline:
         time.sleep(0.2)
-    check("MPRIS unregisters when disabled", not mpris_available())
+    check("MPRIS unregisters when disabled", not mpris_available(app))
 
     app.ctl.click("mediaControlsToggle")
     app.ctl.wait_for(lambda s: s["settings"]["showInMediaControls"], 10,
                      description="media controls on")
     deadline = time.time() + 5
-    while not mpris_available() and time.time() < deadline:
+    while not mpris_available(app) and time.time() < deadline:
         time.sleep(0.2)
-    check("MPRIS registers again when enabled", mpris_available())
+    check("MPRIS registers again when enabled", mpris_available(app))
 
     app.ctl.click("rail-home")
     app.ctl.wait_for(lambda s: s["screen"] == "home", 10, description="home")
@@ -402,21 +406,21 @@ def mpris_section(app: ReelApp) -> None:
           art_path)
 
     subprocess.run(
-        ["busctl", "--user", "--no-pager", "call", "org.mpris.MediaPlayer2.reel",
+        ["busctl", "--user", "--no-pager", "call", mpris_service(app),
          "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlayPause"],
         capture_output=True, timeout=10)
     app.ctl.wait_for(lambda s: s["player"]["paused"], 10, description="MPRIS pause")
     check("MPRIS PlayPause pauses",
           "Paused" in mpris_get(app, "org.mpris.MediaPlayer2.Player", "PlaybackStatus"))
     subprocess.run(
-        ["busctl", "--user", "--no-pager", "call", "org.mpris.MediaPlayer2.reel",
+        ["busctl", "--user", "--no-pager", "call", mpris_service(app),
          "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlayPause"],
         capture_output=True, timeout=10)
     app.ctl.wait_for(lambda s: not s["player"]["paused"], 10, description="MPRIS resume")
 
     app.ctl.key("Escape")
     app.ctl.wait_for(lambda s: not s["player"]["active"], 20, description="player closed")
-    check("MPRIS remains registered after playback", mpris_available())
+    check("MPRIS remains registered after playback", mpris_available(app))
 
 
 def scroll_section(app: ReelApp) -> None:
@@ -652,6 +656,92 @@ def player_section(app: ReelApp) -> None:
                 if ".qml" in line.lower()
                 and ("warning" in line.lower() or "error" in line.lower())]
     check("no QML warnings", not warnings, warnings)
+
+
+def playback_parity_section(app: ReelApp) -> None:
+    wait_home(app, 10)
+
+    app.ctl.click("rail-settings")
+    app.ctl.wait_for(lambda s: s["screen"] == "settings", 10, description="settings")
+    time.sleep(0.5)
+    app.ctl.send("wheel 0 -1 12")
+    time.sleep(0.6)
+
+    app.ctl.click("quality-480p-3")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["playbackQuality"] == "480p-3", 10,
+        description="quality setting")
+    check("quality setting changes", state["settings"]["playbackQuality"] == "480p-3",
+          state["settings"])
+
+    app.ctl.click("directPlayOnlyToggle")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["directPlayOnly"] is True, 10,
+        description="direct play only on")
+    check("direct play only setting changes", state["settings"]["directPlayOnly"])
+    app.ctl.click("directPlayOnlyToggle")
+    app.ctl.wait_for(
+        lambda s: s["settings"]["directPlayOnly"] is False, 10,
+        description="direct play only off")
+
+    config_file = app.root / "config/reel/config.json"
+    persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
+    check("quality setting persists", persisted.get("playbackQuality") == "480p-3",
+          persisted.get("playbackQuality"))
+    app.shot("m5-playback-settings.png")
+
+    app.ctl.click("rail-home")
+    app.ctl.wait_for(lambda s: s["screen"] == "home", 10, description="home")
+    open_hero_detail(app)
+    time.sleep(1)
+    app.ctl.key("Return")
+    time.sleep(0.6)
+    if app.ctl.state().get("detailResumeDialog"):
+        app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"], 30,
+        description="transcoded playback")
+    player = state["player"]
+    check("quality limit starts a transcode", player["playMethod"] == "Transcode",
+          (player["playMethod"], player["sourceBitrate"], player["playbackQuality"]))
+    check("transcode badge", player["badge"] == "TRANSCODE", player["badge"])
+    app.ctl.wait_for(lambda s: s["player"]["position"] > 2, 25,
+                     description="transcoded position")
+
+    app.ctl.click("qualityButton")
+    state = app.ctl.wait_for(lambda s: s.get("playerMenuQuality") is True, 10,
+                             description="quality menu")
+    check("quality menu open", state.get("playerMenuQuality"))
+    app.shot("m5-player-quality-menu.png")
+    app.ctl.click("qualityTrackItem0")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["playbackQuality"] == "auto"
+        and s["player"]["active"] and not s["player"]["loading"], 30,
+        description="auto quality restart")
+    check("quality menu switches back to direct play",
+          state["player"]["playMethod"] == "DirectPlay",
+          (state["player"]["playMethod"], state["player"]["playbackQuality"]))
+
+    app.ctl.key("i")
+    app.ctl.wait_for(lambda s: s.get("playerStatsVisible") is True, 10,
+                     description="stats card")
+    time.sleep(0.5)
+    app.shot("m5-player-stats.png")
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: s.get("playerStatsVisible") is False, 10,
+                     description="stats close")
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
+                     description="player closed")
+
+    persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
+    check("quality menu persists the choice", persisted.get("playbackQuality") == "auto",
+          persisted.get("playbackQuality"))
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("no QML warnings in playback parity", not warnings, warnings)
 
 
 def seekbar_section(app: ReelApp) -> None:
@@ -1191,7 +1281,8 @@ def main() -> int:
     parser.add_argument("section", nargs="?", default="library",
                         choices=["library", "search", "settings", "player", "scroll",
                                  "focus", "mpris", "favorites", "seekbar", "milestone3",
-                                 "milestone32", "memory", "ux", "images"])
+                                 "milestone32", "memory", "ux", "images",
+                                 "playbackParity"])
     parser.add_argument("--binary", type=Path,
                         default=Path(os.environ.get("REEL_BINARY", DEFAULT_BINARY)))
     args = parser.parse_args()
@@ -1216,6 +1307,8 @@ def main() -> int:
             player_section(app)
         elif args.section == "seekbar":
             seekbar_section(app)
+        elif args.section == "playbackParity":
+            playback_parity_section(app)
         elif args.section == "milestone3":
             milestone3_section(app)
         elif args.section == "milestone32":

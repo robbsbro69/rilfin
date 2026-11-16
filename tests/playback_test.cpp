@@ -1,0 +1,186 @@
+#include "core/playbackprofiles.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QTextStream>
+
+namespace {
+
+QTextStream &out()
+{
+    static QTextStream stream(stdout);
+    return stream;
+}
+
+QTextStream &err()
+{
+    static QTextStream stream(stderr);
+    return stream;
+}
+
+void ok(const char *name)
+{
+    out() << name << ": ok" << Qt::endl;
+}
+
+int fail(const char *name, const QString &detail)
+{
+    err() << name << ": FAIL";
+    if (!detail.isEmpty()) {
+        err() << " (" << detail << ")";
+    }
+    err() << Qt::endl;
+    return 1;
+}
+
+} // namespace
+
+int main()
+{
+    {
+        const QVector<PlaybackQualityPreset> presets = playbackQualityPresets();
+        if (presets.isEmpty()) {
+            return fail("quality presets", QStringLiteral("empty"));
+        }
+        if (presets.first().id != QStringLiteral("auto")
+            || playbackQualityPreset(QStringLiteral("missing")).id != QStringLiteral("auto")) {
+            return fail("quality default", QStringLiteral("auto is not the fallback"));
+        }
+        if (!isPlaybackQualityId(QStringLiteral("720p-6"))
+            || isPlaybackQualityId(QStringLiteral("nope"))) {
+            return fail("quality ids", QStringLiteral("validation is wrong"));
+        }
+        const PlaybackQualityPreset preset = playbackQualityPreset(QStringLiteral("720p-6"));
+        if (preset.maxBitrate != 6000000 || preset.maxHeight != 720) {
+            return fail("quality limits", QStringLiteral("720p preset is wrong"));
+        }
+        const QVariantList options = playbackQualityOptions();
+        if (options.size() != presets.size()
+            || options.first().toMap().value(QStringLiteral("value")).toString()
+                != QStringLiteral("auto")) {
+            return fail("quality options", QStringLiteral("QML options are wrong"));
+        }
+        ok("quality presets");
+    }
+
+    {
+        const QJsonObject profile =
+            buildDeviceProfile(QStringLiteral("auto"), false);
+        if (profile.value(QStringLiteral("Name")).toString() != QStringLiteral("Reel")) {
+            return fail("device profile", QStringLiteral("missing name"));
+        }
+        if (!profile.value(QStringLiteral("DirectPlayProfiles")).isArray()
+            || profile.value(QStringLiteral("DirectPlayProfiles")).toArray().isEmpty()) {
+            return fail("device profile", QStringLiteral("missing direct play profiles"));
+        }
+        if (!profile.value(QStringLiteral("TranscodingProfiles")).isArray()
+            || profile.value(QStringLiteral("TranscodingProfiles")).toArray().isEmpty()) {
+            return fail("device profile", QStringLiteral("missing transcoding profiles"));
+        }
+        if (profile.value(QStringLiteral("CodecProfiles")).isArray()) {
+            return fail("device profile", QStringLiteral("auto should not cap height"));
+        }
+
+        bool hlsProfileFound = false;
+        for (const QJsonValue &value :
+             profile.value(QStringLiteral("TranscodingProfiles")).toArray()) {
+            const QJsonObject transcoding = value.toObject();
+            if (transcoding.value(QStringLiteral("Protocol")).toString()
+                    == QStringLiteral("hls")
+                && transcoding.value(QStringLiteral("VideoCodec")).toString()
+                    == QStringLiteral("h264")) {
+                hlsProfileFound = true;
+            }
+        }
+        if (!hlsProfileFound) {
+            return fail("device profile", QStringLiteral("missing HLS H.264 profile"));
+        }
+        ok("device profile auto");
+    }
+
+    {
+        const QJsonObject profile =
+            buildDeviceProfile(QStringLiteral("720p-6"), false);
+        if (profile.value(QStringLiteral("MaxStreamingBitrate")).toInt() != 6000000) {
+            return fail("quality profile", QStringLiteral("bitrate cap missing"));
+        }
+        const QJsonArray codecProfiles =
+            profile.value(QStringLiteral("CodecProfiles")).toArray();
+        if (codecProfiles.isEmpty()) {
+            return fail("quality profile", QStringLiteral("height cap missing"));
+        }
+        const QJsonArray conditions =
+            codecProfiles.first().toObject().value(QStringLiteral("Conditions")).toArray();
+        if (conditions.isEmpty()
+            || conditions.first().toObject().value(QStringLiteral("Property")).toString()
+                != QStringLiteral("Height")
+            || conditions.first().toObject().value(QStringLiteral("Value")).toString()
+                != QStringLiteral("720")) {
+            return fail("quality profile", QStringLiteral("height condition is wrong"));
+        }
+        ok("quality profile");
+    }
+
+    {
+        const QJsonObject profile =
+            buildDeviceProfile(QStringLiteral("auto"), true);
+        if (profile.contains(QStringLiteral("TranscodingProfiles"))) {
+            return fail("direct only profile", QStringLiteral("still offers transcoding"));
+        }
+        const QJsonObject request =
+            buildPlaybackInfoRequest(QStringLiteral("user"), QStringLiteral("auto"), 0, true);
+        if (request.value(QStringLiteral("EnableTranscoding")).toBool(true)
+            || request.value(QStringLiteral("EnableDirectStream")).toBool(true)
+            || !request.value(QStringLiteral("EnableDirectPlay")).toBool(false)) {
+            return fail("direct only request", QStringLiteral("flags are wrong"));
+        }
+        ok("direct only profile");
+    }
+
+    {
+        const QString server = QStringLiteral("http://localhost:8096");
+        const QString resolved = resolveTranscodingUrl(
+            server,
+            QStringLiteral("/videos/item/master.m3u8?api_key=SECRET"
+                           "&playSessionId=abc&transcodeReasons=VideoCodecNotSupported"));
+        if (!resolved.startsWith(QStringLiteral("http://localhost:8096/videos/item/master.m3u8"))) {
+            return fail("transcode url", resolved);
+        }
+        if (resolved.contains(QStringLiteral("SECRET"))
+            || resolved.contains(QStringLiteral("api_key"), Qt::CaseInsensitive)) {
+            return fail("transcode url", QStringLiteral("token leaked into the URL"));
+        }
+        if (!resolved.contains(QStringLiteral("playSessionId=abc"))
+            || !resolved.contains(QStringLiteral("transcodeReasons=VideoCodecNotSupported"))) {
+            return fail("transcode url", QStringLiteral("query was not preserved"));
+        }
+
+        const QString based = resolveTranscodingUrl(
+            QStringLiteral("https://example.test/jellyfin"),
+            QStringLiteral("/videos/item/master.m3u8?ApiKey=SECRET"));
+        if (!based.startsWith(QStringLiteral("https://example.test/jellyfin/videos/item/"))) {
+            return fail("transcode base path", based);
+        }
+        if (based.contains(QStringLiteral("SECRET"))) {
+            return fail("transcode base path", QStringLiteral("token leaked"));
+        }
+        ok("transcode url");
+    }
+
+    {
+        if (playbackMethodForSource(true, true, true, false)
+                != QStringLiteral("DirectPlay")
+            || playbackMethodForSource(false, true, true, false)
+                != QStringLiteral("DirectStream")
+            || playbackMethodForSource(false, false, true, false)
+                != QStringLiteral("Transcode")
+            || !playbackMethodForSource(false, false, false, false).isEmpty()
+            || !playbackMethodForSource(false, true, true, true).isEmpty()) {
+            return fail("playback method", QStringLiteral("selection is wrong"));
+        }
+        ok("playback method");
+    }
+
+    out() << "all playback profile checks passed" << Qt::endl;
+    return 0;
+}

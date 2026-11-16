@@ -19,6 +19,9 @@ class SettingsController : public QObject
     Q_PROPERTY(QString preferredSubtitleLanguage READ preferredSubtitleLanguage NOTIFY preferencesChanged)
     Q_PROPERTY(int imageCacheLimitMb READ imageCacheLimitMb NOTIFY preferencesChanged)
     Q_PROPERTY(bool showInMediaControls READ showInMediaControls NOTIFY preferencesChanged)
+    Q_PROPERTY(QString playbackQuality READ playbackQuality NOTIFY preferencesChanged)
+    Q_PROPERTY(bool directPlayOnly READ directPlayOnly NOTIFY preferencesChanged)
+    Q_PROPERTY(QVariantList playbackQualities READ playbackQualities CONSTANT)
     Q_PROPERTY(QString theme READ theme NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int interfaceScale READ interfaceScale NOTIFY appearanceChanged)
@@ -50,6 +53,9 @@ public:
     QString preferredSubtitleLanguage() const;
     int imageCacheLimitMb() const;
     bool showInMediaControls() const;
+    QString playbackQuality() const;
+    bool directPlayOnly() const;
+    QVariantList playbackQualities() const;
     QString theme() const;
     QString accentColor() const;
     int interfaceScale() const;
@@ -72,6 +78,8 @@ public:
     Q_INVOKABLE void setPreferredSubtitleLanguage(const QString &language);
     Q_INVOKABLE void setImageCacheLimitMb(int megabytes);
     Q_INVOKABLE void setShowInMediaControls(bool show);
+    Q_INVOKABLE void setPlaybackQuality(const QString &quality);
+    Q_INVOKABLE void setDirectPlayOnly(bool directPlayOnly);
     Q_INVOKABLE void setTheme(const QString &theme);
     Q_INVOKABLE void setAccentColor(const QString &accent);
     Q_INVOKABLE void setInterfaceScale(int scale);

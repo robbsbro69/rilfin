@@ -306,6 +306,26 @@ int main(int argc, char *argv[])
     settings.setScrollSpeed(QStringLiteral("normal"));
     ok("scroll speed setting");
 
+    if (settings.playbackQuality() != QStringLiteral("auto")
+        || settings.directPlayOnly()) {
+        return fail("playback defaults", QStringLiteral("expected auto and transcoding allowed"));
+    }
+    settings.setPlaybackQuality(QStringLiteral("720p-6"));
+    settings.setDirectPlayOnly(true);
+    if (settings.playbackQuality() != QStringLiteral("720p-6") || !settings.directPlayOnly()) {
+        return fail("playback settings", QStringLiteral("preferences not applied"));
+    }
+    {
+        ConfigStore reloaded;
+        if (reloaded.playbackQuality() != QStringLiteral("720p-6")
+            || !reloaded.isDirectPlayOnly()) {
+            return fail("playback settings persist", QStringLiteral("not persisted"));
+        }
+    }
+    settings.setPlaybackQuality(QStringLiteral("auto"));
+    settings.setDirectPlayOnly(false);
+    ok("playback quality and direct-only settings");
+
     config.setHiddenLibraryIds({ QStringLiteral("library-b"), QStringLiteral("library-c") });
     config.setLibraryOrderIds({ QStringLiteral("library-c"), QStringLiteral("library-b") });
     if (!config.save()) {

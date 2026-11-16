@@ -2,6 +2,7 @@
 
 #include "apiclient.h"
 #include "configstore.h"
+#include "playbackprofiles.h"
 #include "player/mpvitem.h"
 
 #include <QFileInfo>
@@ -76,6 +77,9 @@ PlaybackController::PlaybackController(ConfigStore *config, ApiClient *api, QObj
 {
     Q_ASSERT(m_config);
     Q_ASSERT(m_api);
+
+    connect(m_config, &ConfigStore::playbackQualityChanged,
+            this, &PlaybackController::qualityChanged);
 
     m_progressTimer->setInterval(10000);
     connect(m_progressTimer, &QTimer::timeout, this, [this] { reportProgress(); });
@@ -272,6 +276,41 @@ bool PlaybackController::isTrickplayAvailable() const
     return m_trickplayAvailable;
 }
 
+QString PlaybackController::playbackQuality() const
+{
+    return m_config->playbackQuality();
+}
+
+QString PlaybackController::qualityLabel() const
+{
+    return playbackQualityPreset(m_config->playbackQuality()).label;
+}
+
+QVariantList PlaybackController::qualityOptions() const
+{
+    return playbackQualityOptions();
+}
+
+QString PlaybackController::playMethod() const
+{
+    return m_playMethod;
+}
+
+bool PlaybackController::isTranscoded() const
+{
+    return m_playMethod == QStringLiteral("Transcode");
+}
+
+int PlaybackController::sourceBitrate() const
+{
+    return m_sourceBitrate;
+}
+
+QString PlaybackController::transcodeReason() const
+{
+    return m_transcodeReason;
+}
+
 QVariantMap PlaybackController::trickplayInfo() const
 {
     QVariantMap info;
@@ -382,13 +421,20 @@ void PlaybackController::attachVideo(QObject *item)
 
 void PlaybackController::play(const QString &itemId, qint64 startTicks)
 {
+    startItem(itemId, startTicks, false);
+}
+
+void PlaybackController::startItem(const QString &itemId, qint64 startTicks, bool forceTranscode)
+{
     if (itemId.isEmpty()) {
         return;
     }
     if (m_active) {
         reportStopped();
         m_stopping = true;
-        m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+        if (m_video) {
+            m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+        }
         m_stopping = false;
     }
 
@@ -397,6 +443,7 @@ void PlaybackController::play(const QString &itemId, qint64 startTicks)
 
     m_itemId = itemId;
     m_startTicks = qMax<qint64>(0, startTicks);
+    m_forceTranscode = forceTranscode;
     m_active = true;
     m_loading = true;
     m_finishedEmitted = false;
@@ -596,6 +643,22 @@ void PlaybackController::selectSubtitle(int index)
     }
 }
 
+void PlaybackController::setPlaybackQuality(const QString &quality)
+{
+    if (!isPlaybackQualityId(quality) || m_config->playbackQuality() == quality) {
+        return;
+    }
+    m_config->setPlaybackQuality(quality);
+    QString error;
+    if (!m_config->save(&error)) {
+        qWarning().noquote() << "Could not save the playback quality preference:" << error;
+    }
+    if (m_active && !m_itemId.isEmpty() && m_externalUrl.isEmpty()) {
+        const qint64 resumeTicks = m_position > 0.5 ? secondsToTicks(m_position) : m_startTicks;
+        startItem(m_itemId, resumeTicks, false);
+    }
+}
+
 void PlaybackController::playNext()
 {
     if (!m_nextEpisodeId.isEmpty()) {
@@ -641,12 +704,15 @@ void PlaybackController::resetState()
     m_subtitle.clear();
     m_badge.clear();
     m_errorMessage.clear();
+    m_playMethod.clear();
+    m_transcodeReason.clear();
     m_hwdec.clear();
     m_videoCodec.clear();
     m_audioCodec.clear();
     m_videoWidth = 0;
     m_videoHeight = 0;
     m_droppedFrames = -1;
+    m_sourceBitrate = 0;
     m_nextEpisodeId.clear();
     m_upNext.clear();
     m_upNextSeconds = 0;
@@ -676,12 +742,14 @@ void PlaybackController::resetState()
     m_startReported = false;
     m_stopping = false;
     m_awaitingVideo = false;
+    m_forceTranscode = false;
     m_loading = true;
     emit metadataChanged();
     emit errorMessageChanged();
     emit tracksChanged();
     emit technicalChanged();
     emit droppedFramesChanged();
+    emit playbackMethodChanged();
     emit upNextChanged();
     emit upNextSecondsChanged();
     emit skipChanged();
@@ -719,73 +787,85 @@ void PlaybackController::fetchItemAndPlaybackInfo(int generation)
                    }
                });
 
-    QUrlQuery infoQuery;
-    infoQuery.addQueryItem(QStringLiteral("userId"), m_config->userId());
+    const QJsonObject infoBody = buildPlaybackInfoRequest(
+        m_config->userId(), m_config->playbackQuality(), 0, m_config->isDirectPlayOnly());
+    m_api->post(QStringLiteral("/Items/") + m_itemId + QStringLiteral("/PlaybackInfo"), infoBody,
+                [this, generation](const ApiClient::Response &response) {
+                    if (generation != m_generation) {
+                        return;
+                    }
 
-    m_api->get(QStringLiteral("/Items/") + m_itemId + QStringLiteral("/PlaybackInfo"), infoQuery,
-               [this, generation](const ApiClient::Response &response) {
-                   if (generation != m_generation) {
-                       return;
-                   }
+                    if (response.ok()) {
+                        const QJsonObject root = response.json.object();
+                        m_playSessionId =
+                            root.value(QStringLiteral("PlaySessionId")).toString();
 
-                   if (response.ok()) {
-                       const QJsonObject root = response.json.object();
-                       m_playSessionId =
-                           root.value(QStringLiteral("PlaySessionId")).toString();
+                        const QJsonArray sources =
+                            root.value(QStringLiteral("MediaSources")).toArray();
+                        for (const QJsonValue &value : sources) {
+                            const QJsonObject object = value.toObject();
+                            Source source;
+                            source.itemId = m_itemId;
+                            source.mediaSourceId =
+                                object.value(QStringLiteral("Id")).toString();
+                            source.path = object.value(QStringLiteral("Path")).toString();
+                            source.container =
+                                object.value(QStringLiteral("Container")).toString();
+                            source.name = object.value(QStringLiteral("Name")).toString();
+                            source.supportsDirectPlay =
+                                object.value(QStringLiteral("SupportsDirectPlay")).toBool();
+                            source.supportsDirectStream =
+                                object.value(QStringLiteral("SupportsDirectStream")).toBool();
+                            source.supportsTranscoding =
+                                object.value(QStringLiteral("SupportsTranscoding")).toBool();
+                            source.transcodingUrl =
+                                object.value(QStringLiteral("TranscodingUrl")).toString();
+                            source.transcodingProtocol =
+                                object.value(QStringLiteral("TranscodingSubProtocol")).toString();
+                            source.transcodingContainer =
+                                object.value(QStringLiteral("TranscodingContainer")).toString();
+                            source.bitrate = object.value(QStringLiteral("Bitrate")).toInt();
 
-                       const QJsonArray sources =
-                           root.value(QStringLiteral("MediaSources")).toArray();
-                       for (const QJsonValue &value : sources) {
-                           const QJsonObject object = value.toObject();
-                           Source source;
-                           source.itemId = m_itemId;
-                           source.mediaSourceId =
-                               object.value(QStringLiteral("Id")).toString();
-                           source.path = object.value(QStringLiteral("Path")).toString();
-                           source.container =
-                               object.value(QStringLiteral("Container")).toString();
-                           source.name = object.value(QStringLiteral("Name")).toString();
+                            for (const QJsonValue &streamValue :
+                                 object.value(QStringLiteral("MediaStreams")).toArray()) {
+                                const QJsonObject streamObject = streamValue.toObject();
+                                Stream stream;
+                                stream.index =
+                                    streamObject.value(QStringLiteral("Index")).toInt();
+                                stream.type =
+                                    streamObject.value(QStringLiteral("Type")).toString();
+                                stream.language = streamLanguage(streamObject);
+                                stream.title = streamTitle(streamObject);
+                                stream.codec =
+                                    streamObject.value(QStringLiteral("Codec")).toString();
+                                stream.deliveryUrl =
+                                    streamObject.value(QStringLiteral("DeliveryUrl")).toString();
+                                stream.external =
+                                    streamObject.value(QStringLiteral("IsExternal")).toBool();
+                                stream.isDefault =
+                                    streamObject.value(QStringLiteral("IsDefault")).toBool();
+                                stream.isForced =
+                                    streamObject.value(QStringLiteral("IsForced")).toBool();
+                                if (stream.type == QStringLiteral("Audio")
+                                    || stream.type == QStringLiteral("Subtitle")) {
+                                    source.streams.append(stream);
+                                }
+                            }
 
-                           for (const QJsonValue &streamValue :
-                                object.value(QStringLiteral("MediaStreams")).toArray()) {
-                               const QJsonObject streamObject = streamValue.toObject();
-                               Stream stream;
-                               stream.index =
-                                   streamObject.value(QStringLiteral("Index")).toInt();
-                               stream.type =
-                                   streamObject.value(QStringLiteral("Type")).toString();
-                               stream.language = streamLanguage(streamObject);
-                               stream.title = streamTitle(streamObject);
-                               stream.codec =
-                                   streamObject.value(QStringLiteral("Codec")).toString();
-                               stream.deliveryUrl =
-                                   streamObject.value(QStringLiteral("DeliveryUrl")).toString();
-                               stream.external =
-                                   streamObject.value(QStringLiteral("IsExternal")).toBool();
-                               stream.isDefault =
-                                   streamObject.value(QStringLiteral("IsDefault")).toBool();
-                               stream.isForced =
-                                   streamObject.value(QStringLiteral("IsForced")).toBool();
-                               if (stream.type == QStringLiteral("Audio")
-                                   || stream.type == QStringLiteral("Subtitle")) {
-                                   source.streams.append(stream);
-                               }
-                           }
+                            const QFileInfo fileInfo(source.path);
+                            source.playLocal = !forceStream() && fileInfo.exists()
+                                && fileInfo.isFile() && fileInfo.isReadable();
+                            m_sources.append(source);
+                        }
+                    } else {
+                        setError(apiError(response,
+                                          QStringLiteral("Couldn't load playback information.")));
+                    }
 
-                           const QFileInfo fileInfo(source.path);
-                           source.playLocal = !forceStream() && fileInfo.exists()
-                               && fileInfo.isFile() && fileInfo.isReadable();
-                           m_sources.append(source);
-                       }
-                   } else {
-                       setError(apiError(response,
-                                         QStringLiteral("Couldn't load playback information.")));
-                   }
-
-                   if (--m_pendingInfo == 0) {
-                       startPlayback(generation);
-                   }
-               });
+                    if (--m_pendingInfo == 0) {
+                        startPlayback(generation);
+                    }
+                });
 }
 
 void PlaybackController::startPlayback(int generation)
@@ -810,21 +890,70 @@ void PlaybackController::startPlayback(int generation)
     }
 
     int chosen = -1;
+    int bestRank = 100;
+    QString chosenMethod;
     for (int i = 0; i < m_sources.size(); ++i) {
-        if (m_sources.at(i).playLocal) {
+        const Source &candidate = m_sources.at(i);
+        QString method = playbackMethodForSource(candidate.supportsDirectPlay,
+                                                 candidate.supportsDirectStream,
+                                                 candidate.supportsTranscoding,
+                                                 m_config->isDirectPlayOnly());
+        if (m_forceTranscode && candidate.supportsTranscoding) {
+            method = QStringLiteral("Transcode");
+        }
+        if (method.isEmpty()) {
+            continue;
+        }
+        const bool needsTranscodingUrl = method == QStringLiteral("DirectStream")
+            || method == QStringLiteral("Transcode");
+        if (needsTranscodingUrl && candidate.transcodingUrl.isEmpty()) {
+            continue;
+        }
+
+        int rank = 5;
+        if (candidate.playLocal && method == QStringLiteral("DirectPlay")) {
+            rank = 0;
+        } else if (method == QStringLiteral("DirectPlay")) {
+            rank = 1;
+        } else if (method == QStringLiteral("DirectStream")) {
+            rank = 2;
+        } else if (method == QStringLiteral("Transcode")) {
+            rank = 3;
+        }
+        if (rank < bestRank) {
+            bestRank = rank;
             chosen = i;
-            break;
+            chosenMethod = method;
         }
     }
+
     if (chosen < 0) {
-        chosen = 0;
+        setError(m_config->isDirectPlayOnly()
+                     ? QStringLiteral("This item can't be direct played. Turn off Direct play only in Settings.")
+                     : QStringLiteral("No compatible playback method was found."));
+        setLoading(false);
+        setActive(true);
+        emit metadataChanged();
+        return;
     }
+
     m_source = m_sources.at(chosen);
+    m_source.playLocal = m_source.playLocal && chosenMethod == QStringLiteral("DirectPlay");
+    m_source.playMethod = chosenMethod;
+    m_playMethod = chosenMethod;
+    m_sourceBitrate = m_source.bitrate;
+    m_transcodeReason.clear();
+    if (chosenMethod != QStringLiteral("DirectPlay") && !m_source.transcodingUrl.isEmpty()) {
+        m_transcodeReason = QUrlQuery(QUrl(m_source.transcodingUrl))
+                                .queryItemValue(QStringLiteral("transcodeReasons"),
+                                                QUrl::FullyDecoded);
+    }
     if (m_playSessionId.isEmpty()) {
         m_playSessionId = m_source.mediaSourceId;
     }
 
     setMetadata(m_item, m_source);
+    emit playbackMethodChanged();
     fetchSegments(generation, m_itemId);
     setupTrickplay();
 
@@ -877,7 +1006,7 @@ void PlaybackController::loadMedia(int generation)
         url = m_externalUrl;
     } else if (m_source.playLocal) {
         url = QUrl::fromLocalFile(m_source.path).toString(QUrl::FullyEncoded);
-    } else {
+    } else if (m_source.playMethod == QStringLiteral("DirectPlay")) {
         QUrl streamUrl(m_config->serverUrl());
         QString basePath = streamUrl.path();
         while (basePath.endsWith(QLatin1Char('/'))) {
@@ -894,6 +1023,15 @@ void PlaybackController::loadMedia(int generation)
         }
         streamUrl.setQuery(query);
         url = streamUrl.toString(QUrl::FullyEncoded);
+    } else {
+        url = resolveTranscodingUrl(m_config->serverUrl(), m_source.transcodingUrl);
+    }
+
+    if (url.isEmpty()) {
+        setError(QStringLiteral("The server did not return a playable stream URL."));
+        setLoading(false);
+        setActive(true);
+        return;
     }
 
     m_video->load(url);
@@ -936,6 +1074,21 @@ void PlaybackController::onEndFile(const QString &reason)
     stopProgressReporting();
 
     if (reason == QStringLiteral("error")) {
+        const bool canRetryWithTranscode = !m_forceTranscode
+            && !m_config->isDirectPlayOnly()
+            && m_source.playMethod != QStringLiteral("Transcode")
+            && m_source.supportsTranscoding
+            && !m_source.transcodingUrl.isEmpty()
+            && !m_itemId.isEmpty();
+        if (canRetryWithTranscode) {
+            reportStopped();
+            const qint64 resumeTicks = m_position > 0.5
+                ? secondsToTicks(m_position)
+                : m_startTicks;
+            startItem(m_itemId, resumeTicks, true);
+            return;
+        }
+
         reportStopped();
         setError(QStringLiteral("Playback failed. The file may be unavailable."));
         setLoading(false);
@@ -1160,6 +1313,9 @@ void PlaybackController::logTechnicalDetails()
     const QString video = m_video->videoCodec();
     const QString audio = m_video->audioCodec();
     qInfo().noquote() << "Reel playback:" << (m_source.playLocal ? "local" : "stream")
+                      << "method=" << (m_playMethod.isEmpty() ? "unknown" : m_playMethod)
+                      << "quality=" << m_config->playbackQuality()
+                      << "source-bitrate=" << m_sourceBitrate
                       << "hwdec-current=" << (hwdec.isEmpty() ? "unknown" : hwdec)
                       << "video-codec=" << (video.isEmpty() ? "unknown" : video)
                       << "audio-codec=" << (audio.isEmpty() ? "unknown" : audio)
@@ -1190,7 +1346,7 @@ void PlaybackController::reportPlaying()
     const QJsonObject body = playbackReport(
         m_itemId, m_source.mediaSourceId, m_playSessionId,
         secondsToTicks(m_position), false, m_volume,
-        currentAudioStreamIndex(), currentSubtitleStreamIndex());
+        currentAudioStreamIndex(), currentSubtitleStreamIndex(), m_source.playMethod);
     m_api->post(QStringLiteral("/Sessions/Playing"), body,
                 [](const ApiClient::Response &response) {
                     if (!response.ok()) {
@@ -1214,7 +1370,8 @@ void PlaybackController::reportProgress(bool force)
 
     const QJsonObject body = playbackReport(
         m_itemId, m_source.mediaSourceId, m_playSessionId, ticks,
-        m_paused, m_volume, currentAudioStreamIndex(), currentSubtitleStreamIndex());
+        m_paused, m_volume, currentAudioStreamIndex(), currentSubtitleStreamIndex(),
+        m_source.playMethod);
     m_api->post(QStringLiteral("/Sessions/Playing/Progress"), body,
                 [](const ApiClient::Response &response) {
                     if (!response.ok()) {
@@ -1235,7 +1392,8 @@ void PlaybackController::reportStopped()
                                                                / ticksPerSecond);
     const QJsonObject body = playbackReport(
         m_itemId, m_source.mediaSourceId, m_playSessionId, ticks,
-        m_paused, m_volume, currentAudioStreamIndex(), currentSubtitleStreamIndex());
+        m_paused, m_volume, currentAudioStreamIndex(), currentSubtitleStreamIndex(),
+        m_source.playMethod);
     m_api->post(QStringLiteral("/Sessions/Playing/Stopped"), body,
                 [](const ApiClient::Response &response) {
                     if (!response.ok()) {
@@ -1471,15 +1629,18 @@ void PlaybackController::setMetadata(const MediaItem &item, const Source &source
         }
     }
 
-    if (m_title == title && m_subtitle == subtitle && m_badge == (source.playLocal
-                                                                 ? QStringLiteral("LOCAL")
-                                                                 : QStringLiteral("STREAM"))) {
+    const QString badge = source.playLocal
+        ? QStringLiteral("LOCAL")
+        : source.playMethod == QStringLiteral("Transcode")
+            ? QStringLiteral("TRANSCODE")
+            : QStringLiteral("STREAM");
+    if (m_title == title && m_subtitle == subtitle && m_badge == badge) {
         return;
     }
 
     m_title = title;
     m_subtitle = subtitle;
-    m_badge = source.playLocal ? QStringLiteral("LOCAL") : QStringLiteral("STREAM");
+    m_badge = badge;
     emit metadataChanged();
 }
 
@@ -1621,7 +1782,8 @@ QJsonObject PlaybackController::playbackReport(const QString &itemId,
                                                bool paused,
                                                int volume,
                                                int audioIndex,
-                                               int subtitleIndex)
+                                               int subtitleIndex,
+                                               const QString &method)
 {
     QJsonObject body;
     body.insert(QStringLiteral("ItemId"), itemId);
@@ -1635,7 +1797,8 @@ QJsonObject PlaybackController::playbackReport(const QString &itemId,
     body.insert(QStringLiteral("CanSeek"), true);
     body.insert(QStringLiteral("IsPaused"), paused);
     body.insert(QStringLiteral("IsMuted"), false);
-    body.insert(QStringLiteral("PlayMethod"), QStringLiteral("DirectPlay"));
+    body.insert(QStringLiteral("PlayMethod"),
+                method.isEmpty() ? QStringLiteral("DirectPlay") : method);
     body.insert(QStringLiteral("RepeatMode"), QStringLiteral("RepeatNone"));
     body.insert(QStringLiteral("VolumeLevel"), volume);
     if (audioIndex >= 0) {

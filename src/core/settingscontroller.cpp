@@ -3,6 +3,7 @@
 #include "authmanager.h"
 #include "configstore.h"
 #include "images/imagecache.h"
+#include "playbackprofiles.h"
 #include "themepalette.h"
 
 #include <QTimer>
@@ -30,6 +31,10 @@ SettingsController::SettingsController(ConfigStore *config,
     connect(m_config, &ConfigStore::imageCacheLimitMbChanged,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::showInMediaControlsChanged,
+            this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::playbackQualityChanged,
+            this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::directPlayOnlyChanged,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::appearanceChanged,
             this, &SettingsController::appearanceChanged);
@@ -69,6 +74,21 @@ int SettingsController::imageCacheLimitMb() const
 bool SettingsController::showInMediaControls() const
 {
     return m_config->showInMediaControls();
+}
+
+QString SettingsController::playbackQuality() const
+{
+    return m_config->playbackQuality();
+}
+
+bool SettingsController::directPlayOnly() const
+{
+    return m_config->isDirectPlayOnly();
+}
+
+QVariantList SettingsController::playbackQualities() const
+{
+    return playbackQualityOptions();
 }
 
 QString SettingsController::theme() const
@@ -189,6 +209,18 @@ void SettingsController::setImageCacheLimitMb(int megabytes)
 void SettingsController::setShowInMediaControls(bool show)
 {
     m_config->setShowInMediaControls(show);
+    savePreferences();
+}
+
+void SettingsController::setPlaybackQuality(const QString &quality)
+{
+    m_config->setPlaybackQuality(quality);
+    savePreferences();
+}
+
+void SettingsController::setDirectPlayOnly(bool directPlayOnly)
+{
+    m_config->setDirectPlayOnly(directPlayOnly);
     savePreferences();
 }
 

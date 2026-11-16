@@ -614,6 +614,32 @@ FocusScope {
                             }
                         }
 
+                        OptionRow {
+                            objectName: "qualityRow"
+                            label: qsTr("Quality")
+                            prefix: "quality-"
+                            currentValue: root.controller.playbackQuality
+                            options: root.controller.playbackQualities
+                            onSelected: (value) => root.controller.setPlaybackQuality(value)
+                        }
+
+                        ToggleSettingRow {
+                            label: qsTr("Direct play only")
+                            toggleObjectName: "directPlayOnlyToggle"
+                            checked: root.controller.directPlayOnly
+                            onToggled: root.controller.setDirectPlayOnly(!root.controller.directPlayOnly)
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: qsTr("Auto plays the original file when the server and player support it and transcodes only when needed. Direct play only never transcodes; incompatible files will not play.")
+                            color: Theme.textTertiary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: Theme.bodyLineHeight
+                        }
+
                         Row {
                             width: parent.width
                             spacing: Theme.space4

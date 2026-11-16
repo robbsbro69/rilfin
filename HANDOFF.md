@@ -147,7 +147,8 @@ nix develop -c python3 tests/ui_live.py <section> --binary result/bin/reel
 ```
 
 Sections: `library`, `search`, `settings`, `player`, `seekbar`, `scroll`,
-`focus`, `mpris`, `favorites`, `milestone3`, `milestone32`, `memory`, `ux`.
+`focus`, `mpris`, `favorites`, `milestone3`, `milestone32`, `memory`, `ux`,
+`images`.
 Some sections need a session D-Bus (`mpris`) or live trickplay/segment data for
 their full path. `memory` checks the image-cache caps and a 20 s idle PSS
 growth bound. `ux` checks accessibility roles/names, tab order, text editing,
@@ -163,15 +164,20 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
 ## Known issues
 
 - **Home idle memory is over target.** The latest Milestone 4 measurement is a
-  raw median of PSS 214,258 kB (209.2 MiB) and RSS 251,672 kB (245.8 MiB) at a
+  raw median of PSS 218,571 kB (213.4 MiB) and RSS 252,252 kB (246.3 MiB) at a
   Hyprland tiled size of 1900×1032 (1920×1080 requested), with the visible
   artwork loaded (3 images; NVIDIA GTX 1650, OpenGL ES 3.2). After a one-pass
   Home scroll loads 21 row images into the 4 MiB cache, the same package
-  measures PSS 224,030 kB (218.8 MiB) and RSS 261,084 kB (254.9 MiB). The
+  measures PSS 223,402 kB (218.2 MiB) and RSS 257,084 kB (251.1 MiB). The
   budget is PSS ≤ 200 MB. This is raw, measured and not normalised. Remaining
   cost is mostly Qt Quick scene-graph/swapchain and NVIDIA driver memory;
   further gains would need structural changes such as lazy-loading the
   libmpv/FFmpeg plugin or removing SVG/Effects dependencies.
+- **Keep depth 24 / stencil 8.** Removing depth/stencil, and even keeping only
+  stencil 8, rendered all artwork black on Hyprland/NVIDIA. The conventional
+  pair is required. `tests/ui_live.py images` samples rendered tile pixels via
+  `artworkStats`, but skips when the window is not exposed/focused because
+  `grabWindow` on the hidden workspace is unreliable.
 - **Post-playback mappings stay resident.** After the first playback some
   libcuda/NVIDIA gpucomp/ffmpeg mappings remain until process exit, leaving PSS
   roughly 45 MB above the Home baseline. Decoder buffers are freed and the

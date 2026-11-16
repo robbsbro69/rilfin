@@ -146,13 +146,12 @@ int main(int argc, char *argv[])
     // mpvqt renders through the libmpv OpenGL render API.
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
-    // Reel is a flat 2D scene and libmpv's render API does not use a depth or
-    // stencil buffer. Avoid allocating them on the NVIDIA hardware path; Mesa's
-    // software vulkan/llvmpipe path needs them for its offscreen composition.
-    const bool minimalBuffers = connectedOutputsUseOnlyNvidia() && !softwareGlActive();
+    // Keep a conventional depth/stencil buffer. Removing them made artwork
+    // render black on some compositor/driver combinations (including Hyprland
+    // on NVIDIA and Mesa llvmpipe), even though the 2D scene does not use depth.
     QSurfaceFormat surfaceFormat;
-    surfaceFormat.setDepthBufferSize(minimalBuffers ? 0 : 24);
-    surfaceFormat.setStencilBufferSize(minimalBuffers ? 0 : 8);
+    surfaceFormat.setDepthBufferSize(24);
+    surfaceFormat.setStencilBufferSize(8);
     QSurfaceFormat::setDefaultFormat(surfaceFormat);
 
     QGuiApplication app(argc, argv);

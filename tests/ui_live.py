@@ -1052,6 +1052,27 @@ def milestone32_section(app: ReelApp) -> None:
     check("milestone 3.2 has no QML warnings", not warnings, warnings)
 
 
+def images_section(app: ReelApp) -> None:
+    state = wait_home(app, 10)
+    app.ctl.resize(1920, 1080)
+    time.sleep(3)
+    state = app.ctl.state()
+    if not state.get("exposed") or not state.get("windowActive"):
+        print("SKIP visible artwork check: window is not visible/focused; "
+              "run this section with Reel on the active workspace")
+        return
+    stats = app.ctl.send("artworkStats")
+    check("visible artwork rendered", stats.get("ok")
+          and stats.get("meanLuma", 0) > 0.02
+          and stats.get("nonBlackRatio", 0) > 0.5, stats)
+    app.ctl.send("framePump on")
+    time.sleep(2)
+    stats = app.ctl.send("artworkStats")
+    check("artwork stays rendered after redraw", stats.get("ok")
+          and stats.get("meanLuma", 0) > 0.02, stats)
+    app.ctl.send("framePump off")
+
+
 def ux_section(app: ReelApp) -> None:
     wait_home(app)
     app.ctl.logout()
@@ -1170,7 +1191,7 @@ def main() -> int:
     parser.add_argument("section", nargs="?", default="library",
                         choices=["library", "search", "settings", "player", "scroll",
                                  "focus", "mpris", "favorites", "seekbar", "milestone3",
-                                 "milestone32", "memory", "ux"])
+                                 "milestone32", "memory", "ux", "images"])
     parser.add_argument("--binary", type=Path,
                         default=Path(os.environ.get("REEL_BINARY", DEFAULT_BINARY)))
     args = parser.parse_args()
@@ -1203,6 +1224,8 @@ def main() -> int:
             memory_section(app)
         elif args.section == "ux":
             ux_section(app)
+        elif args.section == "images":
+            images_section(app)
     finally:
         app.close()
 

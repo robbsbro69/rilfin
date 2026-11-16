@@ -42,6 +42,7 @@ private:
     QJsonObject hoverCommand(const QString &objectName);
     QJsonObject pointerCommand(const QString &argument);
     QJsonObject accessibilityCommand(const QString &objectName);
+    QJsonObject artworkStatsCommand();
     QJsonObject screenshotCommand(const QString &path);
     QJsonObject resizeCommand(int width, int height);
     QJsonObject wheelCommand(int dx, int dy, int count);

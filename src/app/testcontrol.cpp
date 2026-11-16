@@ -6,6 +6,7 @@
 #include "images/imageprovider.h"
 
 #include <QAccessible>
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
@@ -30,6 +31,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -291,6 +293,8 @@ void TestControl::handleCommand(QLocalSocket *socket, const QString &line)
         reply = pointerCommand(argument);
     } else if (command == QStringLiteral("accessibility")) {
         reply = accessibilityCommand(argument);
+    } else if (command == QStringLiteral("artworkStats")) {
+        reply = artworkStatsCommand();
     } else if (command == QStringLiteral("screenshot")) {
         reply = screenshotCommand(argument);
     } else if (command == QStringLiteral("state")) {
@@ -614,6 +618,87 @@ QJsonObject TestControl::accessibilityCommand(const QString &objectName)
                  item->property("activeFocusOnTab").toBool());
     reply.insert(QStringLiteral("focusPolicy"), item->property("focusPolicy").toInt());
     reply.insert(QStringLiteral("activeFocus"), item->hasActiveFocus());
+    return reply;
+}
+
+QJsonObject TestControl::artworkStatsCommand()
+{
+    QQuickWindow *win = window();
+    QQuickItem *tile = nullptr;
+    const auto findTile = [&](auto &&self, QQuickItem *item) -> void {
+        if (!item || tile) {
+            return;
+        }
+        if (item->objectName().startsWith(QStringLiteral("tile-"))
+            && item->isVisible() && item->width() > 1 && item->height() > 1) {
+            tile = item;
+            return;
+        }
+        for (QQuickItem *child : item->childItems()) {
+            self(self, child);
+        }
+    };
+    findTile(findTile, win ? win->contentItem() : nullptr);
+    if (!tile) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no visible tile") } };
+    }
+
+    QRectF sceneRect = tile->mapRectToScene(
+        QRectF(0, 0, tile->width(),
+               qMin(tile->height(), tile->property("tileHeight").toDouble())));
+    const QImage image = win->grabWindow();
+    if (image.isNull()) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("empty window grab") } };
+    }
+    const qreal scaleX = image.width() / qMax(1.0, static_cast<double>(win->width()));
+    const qreal scaleY = image.height() / qMax(1.0, static_cast<double>(win->height()));
+    QRect sample = QRectF(sceneRect.x() * scaleX, sceneRect.y() * scaleY,
+                          sceneRect.width() * scaleX, sceneRect.height() * scaleY)
+                       .toAlignedRect()
+                       .intersected(image.rect());
+    if (sample.isEmpty()) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("tile outside window") } };
+    }
+
+    const int stepX = qMax(1, sample.width() / 24);
+    const int stepY = qMax(1, sample.height() / 24);
+    double luma = 0.0;
+    double lumaSquared = 0.0;
+    double saturation = 0.0;
+    int samples = 0;
+    int nonBlack = 0;
+    for (int y = sample.top(); y <= sample.bottom(); y += stepY) {
+        for (int x = sample.left(); x <= sample.right(); x += stepX) {
+            const QColor color = image.pixelColor(x, y);
+            const double value = 0.2126 * color.redF() + 0.7152 * color.greenF()
+                + 0.0722 * color.blueF();
+            luma += value;
+            lumaSquared += value * value;
+            const int high = qMax(color.red(), qMax(color.green(), color.blue()));
+            const int low = qMin(color.red(), qMin(color.green(), color.blue()));
+            saturation += high > 0 ? static_cast<double>(high - low) / high : 0.0;
+            ++samples;
+            if (value > 0.02) {
+                ++nonBlack;
+            }
+        }
+    }
+    const double meanLuma = samples > 0 ? luma / samples : 0.0;
+    const double variance = samples > 0
+        ? qMax(0.0, lumaSquared / samples - meanLuma * meanLuma) : 0.0;
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("objectName"), tile->objectName());
+    reply.insert(QStringLiteral("meanLuma"), meanLuma);
+    reply.insert(QStringLiteral("lumaStdDev"), std::sqrt(variance));
+    reply.insert(QStringLiteral("meanSaturation"),
+                 samples > 0 ? saturation / samples : 0.0);
+    reply.insert(QStringLiteral("nonBlackRatio"),
+                 samples > 0 ? static_cast<double>(nonBlack) / samples : 0.0);
+    reply.insert(QStringLiteral("samples"), samples);
     return reply;
 }
 

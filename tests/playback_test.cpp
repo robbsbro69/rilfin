@@ -322,6 +322,23 @@ int main()
         ok("chapter parsing");
     }
 
+
+    {
+        if (defaultTimeDisplay() != QStringLiteral("endsAt")
+            || !isTimeDisplay(QStringLiteral("remaining"))
+            || !isTimeDisplay(QStringLiteral("total"))
+            || isTimeDisplay(QStringLiteral("nope"))
+            || normalizeTimeDisplay(QStringLiteral("Remaining")) != QStringLiteral("remaining")
+            || timeDisplayLabel(QStringLiteral("endsAt")) != QStringLiteral("Ends at")
+            || nextTimeDisplay(QStringLiteral("endsAt")) != QStringLiteral("remaining")
+            || nextTimeDisplay(QStringLiteral("remaining")) != QStringLiteral("total")
+            || nextTimeDisplay(QStringLiteral("total")) != QStringLiteral("endsAt")
+            || timeDisplayOptions().size() != 3) {
+            return fail("time display", QStringLiteral("mapping is wrong"));
+        }
+        ok("time display");
+    }
+
     out() << "all playback profile checks passed" << Qt::endl;
     return 0;
 }

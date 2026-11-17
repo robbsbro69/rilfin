@@ -490,6 +490,11 @@ QString ConfigStore::subtitlePosition() const
     return m_subtitlePosition;
 }
 
+QString ConfigStore::timeDisplay() const
+{
+    return m_timeDisplay;
+}
+
 void ConfigStore::setHdrToneMapping(const QString &mode)
 {
     const QString normalized = isHdrToneMappingId(mode)
@@ -535,6 +540,17 @@ void ConfigStore::setSubtitlePosition(const QString &position)
     }
     m_subtitlePosition = normalized;
     emit subtitleStyleChanged();
+}
+
+void ConfigStore::setTimeDisplay(const QString &mode)
+{
+    const QString normalized = isTimeDisplay(mode) ? normalizeTimeDisplay(mode)
+                                                   : defaultTimeDisplay();
+    if (m_timeDisplay == normalized) {
+        return;
+    }
+    m_timeDisplay = normalized;
+    emit timeDisplayChanged();
 }
 
 QString ConfigStore::ensureDeviceId()
@@ -612,6 +628,7 @@ bool ConfigStore::save(QString *errorMessage)
     object.insert(QStringLiteral("subtitleSize"), m_subtitleSize);
     object.insert(QStringLiteral("subtitleBackground"), m_subtitleBackground);
     object.insert(QStringLiteral("subtitlePosition"), m_subtitlePosition);
+    object.insert(QStringLiteral("timeDisplay"), m_timeDisplay);
     object.insert(QStringLiteral("hiddenLibraryIds"), QJsonArray::fromStringList(m_hiddenLibraryIds));
     object.insert(QStringLiteral("libraryOrderIds"), QJsonArray::fromStringList(m_libraryOrderIds));
     object.insert(QStringLiteral("libraryIcons"), QJsonObject::fromVariantMap(m_libraryIcons));
@@ -717,6 +734,11 @@ void ConfigStore::apply(const QJsonObject &object)
     m_subtitlePosition = isSubtitlePosition(subtitlePosition)
         ? subtitlePosition
         : defaultSubtitlePosition();
+    const QString timeDisplay =
+        object.value(QStringLiteral("timeDisplay")).toString().trimmed();
+    m_timeDisplay = isTimeDisplay(timeDisplay)
+        ? normalizeTimeDisplay(timeDisplay)
+        : defaultTimeDisplay();
     m_hiddenLibraryIds.clear();
     for (const QJsonValue &value :
          object.value(QStringLiteral("hiddenLibraryIds")).toArray()) {

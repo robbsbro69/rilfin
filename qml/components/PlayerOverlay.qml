@@ -28,9 +28,20 @@ FocusScope {
     focus: visible
 
     readonly property bool compact: width < Theme.navRailExpandAt
+    readonly property bool mini: root.Window.window
+        ? root.Window.window.miniPlayer === true : false
     readonly property real timeValue: player.position
     readonly property string positionLabel: ReelTime.formatSeconds(player.position)
     readonly property string durationLabel: ReelTime.formatSeconds(player.duration)
+    readonly property string clockLabel: {
+        if (player.timeDisplay === "remaining") {
+            return qsTr("%1 left").arg(ReelTime.formatSeconds(player.remainingSeconds))
+        }
+        if (player.timeDisplay === "total") {
+            return root.durationLabel
+        }
+        return player.endTimeLabel
+    }
     readonly property bool upNext: player.upNextVisible
     readonly property bool skipSegmentVisible: player.skipButtonVisible && !upNext
 
@@ -260,6 +271,13 @@ FocusScope {
             : Window.FullScreen
     }
 
+    function toggleMiniPlayer() {
+        const win = root.Window.window
+        if (win && typeof win.toggleMiniPlayer === "function") {
+            win.toggleMiniPlayer()
+        }
+    }
+
     function closePlayer() {
         Qt.callLater(function() {
             if (root.upNext) {
@@ -308,6 +326,15 @@ FocusScope {
             event.accepted = true
         } else if (event.key === Qt.Key_F) {
             root.toggleFullscreen()
+            event.accepted = true
+        } else if (event.key === Qt.Key_P) {
+            root.toggleMiniPlayer()
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageUp) {
+            player.playPrevious()
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageDown) {
+            player.playNext()
             event.accepted = true
         } else if (event.key === Qt.Key_S) {
             player.cycleSubtitles()
@@ -417,7 +444,7 @@ FocusScope {
             GradientStop { position: 0.0; color: Theme.playerGradientStrong }
             GradientStop { position: 1.0; color: Theme.scrimTransparent }
         }
-        opacity: root.controlsVisible ? 1.0 : 0.0
+        opacity: root.controlsVisible && !root.mini ? 1.0 : 0.0
 
         Behavior on opacity {
             NumberAnimation {
@@ -454,7 +481,8 @@ FocusScope {
         anchors.right: parent.right
         anchors.margins: Theme.playerOverlayMargin
         height: Theme.controlHeight
-        opacity: root.controlsVisible ? 1.0 : 0.0
+        opacity: root.controlsVisible && !root.mini ? 1.0 : 0.0
+        visible: !root.mini
 
         Behavior on opacity {
             NumberAnimation {
@@ -573,31 +601,56 @@ FocusScope {
                     objectName: "seekBar"
 
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - Theme.playerTimeWidth * 2 - Theme.space3 * 2
+                    width: parent.width - Theme.playerTimeWidth
+                        - Theme.playerTimeWidthWide - Theme.space3 * 2
                     value: root.timeValue
                     maximum: Math.max(0, root.player.duration)
                     markers: root.player.chapters.map(function(chapter) {
                         return root.player.duration > 0
                             ? chapter.startSeconds / root.player.duration : 0
                     })
+                    bufferedRanges: root.player.bufferedRanges.map(function(range) {
+                        const duration = Math.max(1, root.player.duration)
+                        return {
+                            start: range.start / duration,
+                            end: range.end / duration
+                        }
+                    })
                     interactive: root.player.duration > 0 && root.player.errorMessage === ""
                     onSeekRequested: (value) => root.player.seekTo(value)
                 }
 
                 Text {
+                    objectName: "playerTimeLabel"
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Theme.playerTimeWidth
-                    text: root.durationLabel
+                    width: Theme.playerTimeWidthWide
+                    text: root.clockLabel
                     color: Theme.textSecondary
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.captionSize
                     horizontalAlignment: Text.AlignLeft
+                    elide: Text.ElideRight
+
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.player.cycleTimeDisplay()
+                    }
                 }
             }
 
             Row {
                 width: parent.width
                 spacing: Theme.space4
+
+                PlayerIconButton {
+                    objectName: "previousEpisodeButton"
+                    iconName: "skip-back"
+                    accessibleName: qsTr("Previous episode")
+                    visible: root.player.hasPreviousEpisode
+                    onClicked: root.player.playPrevious()
+                }
 
                 Item {
                     width: Theme.playerButtonSize
@@ -626,9 +679,18 @@ FocusScope {
                     }
                 }
 
+                PlayerIconButton {
+                    objectName: "nextEpisodeButton"
+                    iconName: "skip-forward"
+                    accessibleName: qsTr("Next episode")
+                    visible: root.player.hasNextEpisode
+                    onClicked: root.player.playNext()
+                }
+
                 Item {
                     width: Theme.playerButtonSize
                     height: Theme.playerButtonSize
+                    visible: !root.mini
 
                     Rectangle {
                         anchors.fill: parent
@@ -656,6 +718,7 @@ FocusScope {
                 Item {
                     width: Theme.playerButtonSize
                     height: Theme.playerButtonSize
+                    visible: !root.mini
 
                     Rectangle {
                         anchors.fill: parent
@@ -683,6 +746,7 @@ FocusScope {
                 Item {
                     width: Theme.playerButtonSize
                     height: Theme.playerButtonSize
+                    visible: !root.mini
 
                     Rectangle {
                         anchors.fill: parent
@@ -710,6 +774,7 @@ FocusScope {
                 SeekBar {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Theme.space7 * 2
+                    visible: !root.mini
                     value: root.player.volume
                     maximum: 100
                     barHeight: Theme.playerProgressHeight
@@ -720,10 +785,13 @@ FocusScope {
                 Item {
                     width: Theme.space3
                     height: 1
+                    visible: !root.mini
                 }
 
                 PlayerTrackButton {
                     id: audioButton
+                    visible: !root.mini
+                    compact: root.compact
                     objectName: "audioButton"
                     iconName: "languages"
                     label: audioLabel
@@ -744,6 +812,8 @@ FocusScope {
                 PlayerTrackButton {
                     id: subtitleButton
                     objectName: "subtitleButton"
+                    visible: !root.mini
+                    compact: root.compact
                     iconName: "subtitles"
                     label: subtitleLabel
                     onClicked: root.subtitleMenuOpen ? subtitleMenu.close() : root.openSubtitleMenu()
@@ -763,6 +833,8 @@ FocusScope {
                 PlayerTrackButton {
                     id: qualityButton
                     objectName: "qualityButton"
+                    visible: !root.mini
+                    compact: root.compact
                     iconName: "monitor-play"
                     label: root.player.qualityLabel
                     onClicked: root.qualityMenuOpen ? qualityMenu.close() : root.openQualityMenu()
@@ -771,6 +843,8 @@ FocusScope {
                 PlayerTrackButton {
                     id: speedButton
                     objectName: "speedButton"
+                    visible: !root.mini
+                    compact: root.compact
                     iconName: "clock"
                     label: root.player.playbackSpeedLabel
                     onClicked: root.speedMenuOpen ? speedMenu.close() : root.openSpeedMenu()
@@ -779,6 +853,8 @@ FocusScope {
                 PlayerTrackButton {
                     id: aspectButton
                     objectName: "aspectButton"
+                    visible: !root.mini
+                    compact: root.compact
                     iconName: "corners-out"
                     label: root.player.aspectLabel
                     onClicked: root.aspectMenuOpen ? aspectMenu.close() : root.openAspectMenu()
@@ -789,14 +865,22 @@ FocusScope {
                     objectName: "chaptersButton"
                     iconName: "list"
                     accessibleName: qsTr("Chapters")
-                    visible: root.player.chapters.length > 0
+                    visible: !root.mini && root.player.chapters.length > 0
                     onClicked: root.chapterMenuOpen ? chapterMenu.close() : root.openChapterMenu()
+                }
+
+                PlayerIconButton {
+                    objectName: "miniButton"
+                    iconName: root.mini ? "corners-out" : "corners-in"
+                    accessibleName: qsTr("Mini player")
+                    onClicked: root.toggleMiniPlayer()
                 }
 
                 PlayerIconButton {
                     objectName: "helpButton"
                     iconName: "help-circle"
                     accessibleName: qsTr("Keyboard shortcuts")
+                    visible: !root.mini
                     onClicked: root.toggleHelp()
                 }
             }
@@ -848,10 +932,12 @@ FocusScope {
 
         property string iconName: "languages"
         property string label: ""
+        property bool compact: false
         signal clicked()
 
         height: Theme.playerButtonSize
-        width: labelText.implicitWidth + Theme.space6
+        width: trackButton.compact ? Theme.playerButtonSize
+                                  : labelText.implicitWidth + Theme.space6
 
         Rectangle {
             anchors.fill: parent
@@ -876,6 +962,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, Theme.space7 * 3)
                 text: trackButton.label
+                visible: !trackButton.compact
                 color: Theme.textSecondary
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.captionSize
@@ -896,6 +983,7 @@ FocusScope {
 
     TrackMenu {
         id: audioMenu
+        objectName: "audioMenu"
         menuName: "audio"
         anchorItem: audioButton
         onChosen: (index) => {
@@ -906,6 +994,7 @@ FocusScope {
 
     TrackMenu {
         id: subtitleMenu
+        objectName: "subtitleMenu"
         menuName: "subtitle"
         anchorItem: subtitleButton
         onChosen: (index) => {
@@ -916,6 +1005,7 @@ FocusScope {
 
     TrackMenu {
         id: qualityMenu
+        objectName: "qualityMenu"
         menuName: "quality"
         anchorItem: qualityButton
         onChosen: (index) => {
@@ -929,6 +1019,7 @@ FocusScope {
 
     TrackMenu {
         id: speedMenu
+        objectName: "speedMenu"
         menuName: "speed"
         anchorItem: speedButton
         onChosen: (index) => {
@@ -942,6 +1033,7 @@ FocusScope {
 
     TrackMenu {
         id: aspectMenu
+        objectName: "aspectMenu"
         menuName: "aspect"
         anchorItem: aspectButton
         onChosen: (index) => {
@@ -955,6 +1047,7 @@ FocusScope {
 
     TrackMenu {
         id: chapterMenu
+        objectName: "chapterMenu"
         menuName: "chapter"
         anchorItem: chaptersButton
         onChosen: (index) => {
@@ -1010,6 +1103,8 @@ FocusScope {
                         { key: "← / →", action: qsTr("Seek back / forward 5 s") },
                         { key: "↑ / ↓", action: qsTr("Volume up / down") },
                         { key: "F", action: qsTr("Toggle fullscreen") },
+                        { key: "P", action: qsTr("Toggle mini player") },
+                        { key: "PageUp / PageDown", action: qsTr("Previous / next episode") },
                         { key: "S", action: qsTr("Cycle subtitles") },
                         { key: "A", action: qsTr("Cycle audio") },
                         { key: "[ / ]", action: qsTr("Playback speed down / up") },
@@ -1314,7 +1409,7 @@ FocusScope {
         anchors.bottomMargin: Theme.playerControlsHeight + Theme.space5
         width: Theme.space7 * 4
         text: root.player.skipLabel
-        visible: root.skipSegmentVisible
+        visible: root.skipSegmentVisible && !root.mini
         focusPolicy: Qt.NoFocus
         z: 15
         onClicked: root.player.skipSegment()
@@ -1333,8 +1428,8 @@ FocusScope {
         color: Theme.surfaceRaised
         border.width: Theme.hairlineWidth
         border.color: Theme.line
-        visible: root.upNext
-        opacity: root.upNext ? 1.0 : 0.0
+        visible: root.upNext && !root.mini
+        opacity: root.upNext && !root.mini ? 1.0 : 0.0
 
         Behavior on opacity {
             NumberAnimation {
@@ -1460,15 +1555,28 @@ FocusScope {
         z: 20
         focus: opened
 
-        x: anchorItem
-            ? Math.max(Theme.playerOverlayMargin,
-                       Math.min(root.width - width - Theme.playerOverlayMargin,
-                                anchorItem.mapToItem(root, 0, 0).x + anchorItem.width / 2 - width / 2))
-            : 0
-        y: anchorItem
-            ? Math.max(Theme.playerOverlayMargin,
-                       anchorItem.mapToItem(root, 0, 0).y - height - Theme.space2)
-            : 0
+        x: 0
+        y: 0
+
+        function reposition() {
+            if (!anchorItem) {
+                return
+            }
+
+            const anchor = anchorItem.mapToItem(root, 0, 0)
+            const margin = Theme.playerOverlayMargin
+            const center = anchor.x + anchorItem.width / 2
+            const nextX = Math.max(margin,
+                                   Math.min(root.width - width - margin,
+                                            center - width / 2))
+            let nextY = anchor.y - height - Theme.space2
+            if (nextY < margin) {
+                nextY = Math.min(root.height - height - margin,
+                                 anchor.y + anchorItem.height + Theme.space2)
+            }
+            menu.x = nextX
+            menu.y = Math.max(margin, nextY)
+        }
 
         function openEntries(list, selectedIndex, title) {
             if (!list || list.length === 0) {
@@ -1481,6 +1589,7 @@ FocusScope {
                 : 0
             opened = true
             Qt.callLater(function() {
+                menu.reposition()
                 menu.forceActiveFocus()
                 trackList.positionViewAtIndex(menu.currentIndex, ListView.Contain)
             })
@@ -1559,6 +1668,50 @@ FocusScope {
                 root.controlsVisible = true
                 if (root.hideTimer) {
                     root.hideTimer.stop()
+                }
+            }
+        }
+
+        Connections {
+            target: root
+
+            function onWidthChanged() {
+                if (menu.opened) {
+                    menu.reposition()
+                }
+            }
+
+            function onHeightChanged() {
+                if (menu.opened) {
+                    menu.reposition()
+                }
+            }
+        }
+
+        Connections {
+            target: menu.anchorItem
+
+            function onXChanged() {
+                if (menu.opened) {
+                    menu.reposition()
+                }
+            }
+
+            function onYChanged() {
+                if (menu.opened) {
+                    menu.reposition()
+                }
+            }
+
+            function onWidthChanged() {
+                if (menu.opened) {
+                    menu.reposition()
+                }
+            }
+
+            function onHeightChanged() {
+                if (menu.opened) {
+                    menu.reposition()
                 }
             }
         }

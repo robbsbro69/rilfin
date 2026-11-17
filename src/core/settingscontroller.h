@@ -32,6 +32,8 @@ class SettingsController : public QObject
     Q_PROPERTY(QVariantList subtitleSizes READ subtitleSizes CONSTANT)
     Q_PROPERTY(QVariantList subtitleBackgrounds READ subtitleBackgrounds CONSTANT)
     Q_PROPERTY(QVariantList subtitlePositions READ subtitlePositions CONSTANT)
+    Q_PROPERTY(QString timeDisplay READ timeDisplay NOTIFY preferencesChanged)
+    Q_PROPERTY(QVariantList timeDisplays READ timeDisplays CONSTANT)
     Q_PROPERTY(QString theme READ theme NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int interfaceScale READ interfaceScale NOTIFY appearanceChanged)
@@ -76,6 +78,8 @@ public:
     QVariantList subtitleSizes() const;
     QVariantList subtitleBackgrounds() const;
     QVariantList subtitlePositions() const;
+    QString timeDisplay() const;
+    QVariantList timeDisplays() const;
     QString theme() const;
     QString accentColor() const;
     int interfaceScale() const;
@@ -106,6 +110,7 @@ public:
     Q_INVOKABLE void setSubtitleSize(const QString &size);
     Q_INVOKABLE void setSubtitleBackground(const QString &background);
     Q_INVOKABLE void setSubtitlePosition(const QString &position);
+    Q_INVOKABLE void setTimeDisplay(const QString &mode);
     Q_INVOKABLE void setTheme(const QString &theme);
     Q_INVOKABLE void setAccentColor(const QString &accent);
     Q_INVOKABLE void setInterfaceScale(int scale);

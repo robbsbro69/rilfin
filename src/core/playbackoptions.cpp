@@ -314,6 +314,72 @@ QVariantList subtitlePositionOptions()
     return options;
 }
 
+QString defaultTimeDisplay()
+{
+    return QStringLiteral("endsAt");
+}
+
+QString normalizeTimeDisplay(const QString &mode)
+{
+    const QString normalized = normalizedId(mode);
+    if (normalized == QStringLiteral("remaining")) {
+        return QStringLiteral("remaining");
+    }
+    if (normalized == QStringLiteral("total")) {
+        return QStringLiteral("total");
+    }
+    return defaultTimeDisplay();
+}
+
+bool isTimeDisplay(const QString &mode)
+{
+    const QString normalized = normalizedId(mode);
+    return normalized == QStringLiteral("endsat")
+        || normalized == QStringLiteral("remaining")
+        || normalized == QStringLiteral("total");
+}
+
+QString timeDisplayLabel(const QString &mode)
+{
+    const QString normalized = normalizeTimeDisplay(mode);
+    if (normalized == QStringLiteral("remaining")) {
+        return QStringLiteral("Remaining");
+    }
+    if (normalized == QStringLiteral("total")) {
+        return QStringLiteral("Duration");
+    }
+    return QStringLiteral("Ends at");
+}
+
+QString nextTimeDisplay(const QString &mode)
+{
+    const QString normalized = normalizeTimeDisplay(mode);
+    if (normalized == QStringLiteral("endsAt")) {
+        return QStringLiteral("remaining");
+    }
+    if (normalized == QStringLiteral("remaining")) {
+        return QStringLiteral("total");
+    }
+    return QStringLiteral("endsAt");
+}
+
+QVariantList timeDisplayOptions()
+{
+    QVariantList options;
+    const QStringList ids{
+        QStringLiteral("endsAt"),
+        QStringLiteral("remaining"),
+        QStringLiteral("total"),
+    };
+    for (const QString &id : ids) {
+        QVariantMap option;
+        option.insert(QStringLiteral("value"), id);
+        option.insert(QStringLiteral("label"), timeDisplayLabel(id));
+        options.append(option);
+    }
+    return options;
+}
+
 QString defaultAspectMode()
 {
     return QStringLiteral("auto");

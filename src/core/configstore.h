@@ -24,6 +24,7 @@ class ConfigStore : public QObject
     Q_PROPERTY(QString subtitleSize READ subtitleSize WRITE setSubtitleSize NOTIFY subtitleStyleChanged)
     Q_PROPERTY(QString subtitleBackground READ subtitleBackground WRITE setSubtitleBackground NOTIFY subtitleStyleChanged)
     Q_PROPERTY(QString subtitlePosition READ subtitlePosition WRITE setSubtitlePosition NOTIFY subtitleStyleChanged)
+    Q_PROPERTY(QString timeDisplay READ timeDisplay WRITE setTimeDisplay NOTIFY timeDisplayChanged)
     Q_PROPERTY(QStringList hiddenLibraryIds READ hiddenLibraryIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QStringList libraryOrderIds READ libraryOrderIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QVariantMap libraryIcons READ libraryIcons NOTIFY libraryPreferencesChanged)
@@ -76,6 +77,8 @@ public:
     void setSubtitleBackground(const QString &background);
     QString subtitlePosition() const;
     void setSubtitlePosition(const QString &position);
+    QString timeDisplay() const;
+    void setTimeDisplay(const QString &mode);
 
     QStringList hiddenLibraryIds() const;
     void setHiddenLibraryIds(const QStringList &ids);
@@ -127,6 +130,7 @@ signals:
     void audioExclusiveChanged();
     void hdrToneMappingChanged();
     void subtitleStyleChanged();
+    void timeDisplayChanged();
     void libraryPreferencesChanged();
     void appearanceChanged();
 
@@ -152,6 +156,7 @@ private:
     QString m_subtitleSize = QStringLiteral("normal");
     QString m_subtitleBackground = QStringLiteral("translucent");
     QString m_subtitlePosition = QStringLiteral("bottom");
+    QString m_timeDisplay = QStringLiteral("endsAt");
     QStringList m_hiddenLibraryIds;
     QStringList m_libraryOrderIds;
     QVariantMap m_libraryIcons;

@@ -7,6 +7,7 @@
 #include "player/mpvitem.h"
 
 #include <QFileInfo>
+#include <QTime>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -97,6 +98,10 @@ PlaybackController::PlaybackController(ConfigStore *config, ApiClient *api, QObj
     connect(m_config, &ConfigStore::subtitleStyleChanged, this, [this] {
         applySubtitleOptions();
         emit subtitleStyleChanged();
+    });
+    connect(m_config, &ConfigStore::timeDisplayChanged, this, [this] {
+        emit timeDisplayChanged();
+        emit clockChanged();
     });
 
     m_progressTimer->setInterval(10000);
@@ -493,6 +498,39 @@ QString PlaybackController::currentChapterName() const
         : chapter.name;
 }
 
+QString PlaybackController::timeDisplay() const
+{
+    return m_config->timeDisplay();
+}
+
+int PlaybackController::remainingSeconds() const
+{
+    return qMax(0, static_cast<int>(std::round(m_duration - m_position)));
+}
+
+QVariantList PlaybackController::bufferedRanges() const
+{
+    return m_bufferedRanges;
+}
+
+bool PlaybackController::hasPreviousEpisode() const
+{
+    return !m_previousEpisode.id.isEmpty();
+}
+
+bool PlaybackController::hasNextEpisode() const
+{
+    return !m_nextEpisode.id.isEmpty();
+}
+
+QString PlaybackController::endTimeLabel() const
+{
+    const int secondsLeft = static_cast<int>(
+        std::round(remainingSeconds() / qMax(0.1, m_playbackSpeed)));
+    const QTime end = QTime::currentTime().addSecs(secondsLeft);
+    return QStringLiteral("Ends at %1").arg(end.toString(QStringLiteral("HH:mm")));
+}
+
 QVariantMap PlaybackController::trickplayInfo() const
 {
     QVariantMap info;
@@ -591,6 +629,13 @@ void PlaybackController::attachVideo(QObject *item)
         if (m_droppedFrames != m_video->droppedFrames()) {
             m_droppedFrames = m_video->droppedFrames();
             emit droppedFramesChanged();
+        }
+    });
+    connect(m_video, &MpvItem::bufferedRangesChanged, this, [this] {
+        const QVariantList ranges = m_video->bufferedRanges();
+        if (m_bufferedRanges != ranges) {
+            m_bufferedRanges = ranges;
+            emit bufferedRangesChanged();
         }
     });
 
@@ -702,6 +747,8 @@ void PlaybackController::stop()
     m_awaitingVideo = false;
     m_audioTracks.clear();
     m_subtitleTracks.clear();
+    m_bufferedRanges.clear();
+    emit bufferedRangesChanged();
     m_audioTrackIndex = -1;
     m_subtitleTrackIndex = -1;
     emit tracksChanged();
@@ -852,6 +899,7 @@ void PlaybackController::setPlaybackSpeed(double speed)
         m_video->setPropertyBlocking(QStringLiteral("speed"), m_playbackSpeed);
     }
     emit playbackSpeedChanged();
+    emit clockChanged();
 }
 
 void PlaybackController::adjustPlaybackSpeed(int direction)
@@ -1003,6 +1051,15 @@ void PlaybackController::previousChapter()
     seekToSeconds(0.0, true);
 }
 
+void PlaybackController::cycleTimeDisplay()
+{
+    m_config->setTimeDisplay(nextTimeDisplay(m_config->timeDisplay()));
+    QString error;
+    if (!m_config->save(&error)) {
+        qWarning().noquote() << "Could not save the time display preference:" << error;
+    }
+}
+
 void PlaybackController::seekToChapter(int index)
 {
     if (index < 0 || index >= m_chapters.size()) {
@@ -1021,6 +1078,16 @@ void PlaybackController::playNext()
         return;
     }
     fetchNextEpisode();
+}
+
+void PlaybackController::playPrevious()
+{
+    if (m_previousEpisode.id.isEmpty()) {
+        return;
+    }
+    const QString previous = m_previousEpisode.id;
+    clearUpNext();
+    play(previous, 0);
 }
 
 void PlaybackController::cancelUpNext()
@@ -1076,6 +1143,10 @@ void PlaybackController::resetState()
     m_droppedFrames = -1;
     m_sourceBitrate = 0;
     m_nextEpisodeId.clear();
+    m_previousEpisode = MediaItem();
+    m_nextEpisode = MediaItem();
+    m_neighborsLoaded = false;
+    m_pendingUpNext = false;
     m_upNext.clear();
     m_upNextSeconds = 0;
     m_segments.clear();
@@ -1118,6 +1189,8 @@ void PlaybackController::resetState()
     emit hdrChanged();
     emit subtitleDelayChanged();
     emit subtitleStyleChanged();
+    emit bufferedRangesChanged();
+    emit episodeNeighborsChanged();
     emit chaptersChanged();
     emit currentChapterChanged();
     emit upNextChanged();
@@ -1340,6 +1413,9 @@ void PlaybackController::startPlayback(int generation)
     setMetadata(m_item, m_source);
     emit playbackMethodChanged();
     emit hdrChanged();
+    if (m_item.type == QStringLiteral("Episode") && !m_item.seriesId.isEmpty()) {
+        fetchEpisodeNeighbors(generation);
+    }
     fetchSegments(generation, m_itemId);
     setupTrickplay();
 
@@ -1917,13 +1993,25 @@ void PlaybackController::updateSegmentState()
 
 void PlaybackController::fetchNextEpisode()
 {
-    if (m_item.seriesId.isEmpty()) {
+    if (!m_nextEpisode.id.isEmpty()) {
+        showUpNext(m_nextEpisode);
+        return;
+    }
+    if (m_neighborsLoaded) {
         setActive(false);
+        m_startReported = false;
         emitFinished();
         return;
     }
+    m_pendingUpNext = true;
+    fetchEpisodeNeighbors(m_generation);
+}
 
-    const int generation = m_generation;
+void PlaybackController::fetchEpisodeNeighbors(int generation)
+{
+    if (m_item.seriesId.isEmpty()) {
+        return;
+    }
 
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("userId"), m_config->userId());
@@ -1946,42 +2034,53 @@ void PlaybackController::fetchNextEpisode()
                        return;
                    }
 
+                   MediaItem previous;
                    MediaItem next;
-                   bool foundCurrent = false;
                    if (response.ok()) {
-                       const QJsonArray items =
-                           response.json.object().value(QStringLiteral("Items")).toArray();
-                       for (const QJsonValue &value : items) {
+                       QVector<MediaItem> episodes;
+                       for (const QJsonValue &value :
+                            response.json.object().value(QStringLiteral("Items")).toArray()) {
                            const MediaItem candidate = MediaItem::fromJson(value.toObject());
-                           if (candidate.id.isEmpty()) {
+                           if (!candidate.id.isEmpty()) {
+                               episodes.append(candidate);
+                           }
+                       }
+                       for (int i = 0; i < episodes.size(); ++i) {
+                           if (episodes.at(i).id != m_item.id) {
                                continue;
                            }
-                           if (foundCurrent) {
-                               next = candidate;
-                               break;
+                           if (i > 0) {
+                               previous = episodes.at(i - 1);
                            }
-                           if (candidate.id == m_item.id) {
-                               foundCurrent = true;
+                           if (i + 1 < episodes.size()) {
+                               next = episodes.at(i + 1);
                            }
-                       }
-                       if (!foundCurrent && !items.isEmpty()) {
-                           next = MediaItem::fromJson(items.last().toObject());
+                           break;
                        }
                    }
 
-                   if (next.id.isEmpty()) {
-                       setActive(false);
-                       m_startReported = false;
-                       emitFinished();
-                       return;
-                   }
+                   m_previousEpisode = previous;
+                   m_nextEpisode = next;
+                   m_nextEpisodeId = next.id;
+                   m_neighborsLoaded = true;
+                   emit episodeNeighborsChanged();
 
-                   showUpNext(next);
+                   if (m_pendingUpNext) {
+                       m_pendingUpNext = false;
+                       if (!m_nextEpisode.id.isEmpty()) {
+                           showUpNext(m_nextEpisode);
+                       } else {
+                           setActive(false);
+                           m_startReported = false;
+                           emitFinished();
+                       }
+                   }
                });
 }
 
 void PlaybackController::showUpNext(const MediaItem &item)
 {
+    m_nextEpisode = item;
     m_nextEpisodeId = item.id;
     QString title = item.seriesName.isEmpty() ? item.name : item.seriesName;
     QString subtitle = item.name;
@@ -2090,6 +2189,7 @@ void PlaybackController::setDuration(double duration)
     }
     m_duration = duration;
     emit durationChanged();
+    emit clockChanged();
 }
 
 void PlaybackController::setPosition(double position)
@@ -2101,6 +2201,7 @@ void PlaybackController::setPosition(double position)
     emit positionChanged();
     updateSegmentState();
     updateCurrentChapter();
+    emit clockChanged();
 }
 
 void PlaybackController::updateCurrentChapter()

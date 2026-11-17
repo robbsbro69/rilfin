@@ -45,6 +45,8 @@ SettingsController::SettingsController(ConfigStore *config,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::subtitleStyleChanged,
             this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::timeDisplayChanged,
+            this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::appearanceChanged,
             this, &SettingsController::appearanceChanged);
     connect(m_cache, &ImageDiskCache::changed, this, &SettingsController::refreshCacheSize);
@@ -148,6 +150,16 @@ QVariantList SettingsController::subtitleBackgrounds() const
 QVariantList SettingsController::subtitlePositions() const
 {
     return subtitlePositionOptions();
+}
+
+QString SettingsController::timeDisplay() const
+{
+    return m_config->timeDisplay();
+}
+
+QVariantList SettingsController::timeDisplays() const
+{
+    return timeDisplayOptions();
 }
 
 QString SettingsController::theme() const
@@ -316,6 +328,12 @@ void SettingsController::setSubtitleBackground(const QString &background)
 void SettingsController::setSubtitlePosition(const QString &position)
 {
     m_config->setSubtitlePosition(position);
+    savePreferences();
+}
+
+void SettingsController::setTimeDisplay(const QString &mode)
+{
+    m_config->setTimeDisplay(mode);
     savePreferences();
 }
 

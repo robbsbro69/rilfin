@@ -200,6 +200,28 @@ def find_chapter_item(app: ReelApp, minimum: int = 2) -> tuple[str, int] | None:
     return None
 
 
+def find_episode_with_neighbors(app: ReelApp) -> tuple[str, str, str] | None:
+    config = server_config(app)
+    items = server_items(app, {
+        "userId": config.get("userId", ""),
+        "includeItemTypes": "Episode",
+        "recursive": "true",
+        "limit": "1000",
+        "fields": "SeriesId,IndexNumber,ParentIndexNumber",
+        "enableImages": "false",
+    })
+    series: dict[str, list[dict]] = {}
+    for item in items:
+        series.setdefault(item.get("SeriesId", ""), []).append(item)
+    for episodes in series.values():
+        if len(episodes) < 3:
+            continue
+        ordered = sorted(episodes, key=lambda item: (
+            item.get("ParentIndexNumber") or 0, item.get("IndexNumber") or 0))
+        return ordered[1]["Id"], ordered[0]["Id"], ordered[2]["Id"]
+    return None
+
+
 def find_hdr_item(app: ReelApp) -> tuple[str, str] | None:
     config = server_config(app)
     items = server_items(app, {
@@ -220,6 +242,29 @@ def find_hdr_item(app: ReelApp) -> tuple[str, str] | None:
                         or range_type == "HLG"):
                     return item["Id"], range_type
     return None
+
+
+def item_rect(app: ReelApp, object_name: str) -> dict | None:
+    reply = app.ctl.send(f"rect {object_name}", timeout=10.0)
+    return reply if reply.get("ok") else None
+
+
+def check_menu_alignment(app: ReelApp, label: str, button: str, menu: str) -> None:
+    app.ctl.click(button)
+    time.sleep(0.35)
+    anchor = item_rect(app, button)
+    rect = item_rect(app, menu)
+    check(f"{label} menu is visible", bool(rect and rect.get("visible")), rect)
+    if not anchor or not rect:
+        return
+    anchor_center = anchor["x"] + anchor["width"] / 2
+    menu_center = rect["x"] + rect["width"] / 2
+    check(f"{label} menu aligns with its button", abs(anchor_center - menu_center) < 48,
+          (anchor_center, menu_center, anchor, rect))
+    check(f"{label} menu opens above the controls", rect["y"] < anchor["y"],
+          (rect["y"], anchor["y"]))
+    app.ctl.key("Escape")
+    time.sleep(0.2)
 
 
 def wait_home(app: ReelApp, seconds: float = 12.0) -> dict:
@@ -790,6 +835,16 @@ def playback_parity_section(app: ReelApp) -> None:
           and state["settings"]["subtitlePosition"] == "raised",
           state["settings"])
 
+    app.ctl.click("timeDisplay-remaining")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["timeDisplay"] == "remaining", 10,
+        description="time display setting")
+    check("time display setting changes", state["settings"]["timeDisplay"] == "remaining",
+          state["settings"])
+    app.ctl.click("timeDisplay-endsAt")
+    app.ctl.wait_for(lambda s: s["settings"]["timeDisplay"] == "endsAt", 10,
+                     description="time display default")
+
     config_file = app.root / "config/reel/config.json"
     persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
     check("quality setting persists", persisted.get("playbackQuality") == "480p-3",
@@ -802,6 +857,8 @@ def playback_parity_section(app: ReelApp) -> None:
           and persisted.get("subtitlePosition") == "raised",
           (persisted.get("subtitleSize"), persisted.get("subtitleBackground"),
            persisted.get("subtitlePosition")))
+    check("time display persists", persisted.get("timeDisplay") == "endsAt",
+          persisted.get("timeDisplay"))
     app.shot("m5-playback-settings.png")
 
     app.ctl.click("rail-home")
@@ -821,6 +878,12 @@ def playback_parity_section(app: ReelApp) -> None:
     check("transcode badge", player["badge"] == "TRANSCODE", player["badge"])
     app.ctl.wait_for(lambda s: s["player"]["position"] > 2, 25,
                      description="transcoded position")
+    state = app.ctl.wait_for(
+        lambda s: len(s["player"].get("bufferedRanges") or []) > 0, 15,
+        description="buffered ranges")
+    check("seek bar receives buffered ranges", len(state["player"]["bufferedRanges"]) > 0,
+          state["player"]["bufferedRanges"])
+    app.shot("m56-player-buffered.png")
 
     app.ctl.click("qualityButton")
     state = app.ctl.wait_for(lambda s: s.get("playerMenuQuality") is True, 10,
@@ -838,6 +901,32 @@ def playback_parity_section(app: ReelApp) -> None:
     app.ctl.wait_for(lambda s: s["player"]["position"] > 2, 20,
                      description="direct playback position")
     time.sleep(2)
+
+    state = app.ctl.state()["player"]
+    check("ends-at time is shown by default", state["timeDisplay"] == "endsAt"
+          and state["endTimeLabel"].startswith("Ends at "),
+          (state["timeDisplay"], state["endTimeLabel"]))
+    app.shot("m56-player-time-ends-at.png")
+    app.ctl.click("playerTimeLabel")
+    state = app.ctl.wait_for(lambda s: s["player"]["timeDisplay"] == "remaining", 10,
+                             description="remaining time")
+    check("time label switches to remaining", state["player"]["timeDisplay"] == "remaining",
+          state["player"]["timeDisplay"])
+    app.shot("m56-player-time-remaining.png")
+    app.ctl.click("playerTimeLabel")
+    state = app.ctl.wait_for(lambda s: s["player"]["timeDisplay"] == "total", 10,
+                             description="total time")
+    check("time label switches to duration", state["player"]["timeDisplay"] == "total",
+          state["player"]["timeDisplay"])
+    app.ctl.click("playerTimeLabel")
+    app.ctl.wait_for(lambda s: s["player"]["timeDisplay"] == "endsAt", 10,
+                     description="ends-at time")
+
+    check_menu_alignment(app, "quality", "qualityButton", "qualityMenu")
+    check_menu_alignment(app, "speed", "speedButton", "speedMenu")
+    check_menu_alignment(app, "aspect", "aspectButton", "aspectMenu")
+    check_menu_alignment(app, "audio", "audioButton", "audioMenu")
+    check_menu_alignment(app, "subtitle", "subtitleButton", "subtitleMenu")
 
     baseline_before = app.ctl.state()["player"]["position"]
     time.sleep(2)
@@ -930,6 +1019,17 @@ def playback_parity_section(app: ReelApp) -> None:
     state = app.ctl.state()
     check("player controls fit a narrow tile", state["player"]["active"]
           and state["width"] <= 1000, (state["width"], state["player"]["active"]))
+    help_rect = item_rect(app, "helpButton")
+    check("narrow player controls stay inside the window",
+          help_rect is not None
+          and help_rect["x"] + help_rect["width"] <= state["width"],
+          help_rect)
+    check_menu_alignment(app, "narrow quality", "qualityButton", "qualityMenu")
+    check_menu_alignment(app, "narrow speed", "speedButton", "speedMenu")
+    app.ctl.click("speedButton")
+    time.sleep(0.3)
+    app.shot("m56-player-menu-960.png")
+    app.ctl.key("Escape")
     app.shot("m5-player-960.png")
     app.ctl.resize(1920, 1080)
     time.sleep(1.5)
@@ -999,6 +1099,13 @@ def playback_parity_section(app: ReelApp) -> None:
         state = app.ctl.wait_for(lambda s: s.get("playerMenuChapter") is True, 10,
                                  description="chapter menu")
         check("chapter menu open", state.get("playerMenuChapter"))
+        chapter_rect = item_rect(app, "chapterMenu")
+        chapter_button_rect = item_rect(app, "chaptersButton")
+        if chapter_rect and chapter_button_rect:
+            check("chapter menu aligns with its button",
+                  abs((chapter_rect["x"] + chapter_rect["width"] / 2)
+                      - (chapter_button_rect["x"] + chapter_button_rect["width"] / 2)) < 48,
+                  (chapter_rect, chapter_button_rect))
         app.shot("m5-player-chapters.png")
         target = chapters[1]["startSeconds"]
         app.ctl.click("chapterTrackItem1")
@@ -1029,6 +1136,66 @@ def playback_parity_section(app: ReelApp) -> None:
         app.ctl.key("Escape")
         app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
                          description="chapter player closed")
+
+    episode = find_episode_with_neighbors(app)
+    if episode is None:
+        check("episode with neighbours available", False)
+    else:
+        middle_id, previous_id, next_id = episode
+        app.ctl.send(f"play {middle_id}")
+        state = app.ctl.wait_for(
+            lambda s: s["player"]["active"] and not s["player"]["loading"]
+            and s["player"]["itemId"] == middle_id
+            and s["player"]["hasPreviousEpisode"] and s["player"]["hasNextEpisode"],
+            30, description="episode neighbours")
+        check("episode neighbours are available",
+              state["player"]["hasPreviousEpisode"] and state["player"]["hasNextEpisode"],
+              (state["player"]["hasPreviousEpisode"], state["player"]["hasNextEpisode"]))
+        time.sleep(0.5)
+        previous_rect = item_rect(app, "previousEpisodeButton")
+        next_rect = item_rect(app, "nextEpisodeButton")
+        check("episode buttons are visible",
+              bool(previous_rect and previous_rect.get("visible"))
+              and bool(next_rect and next_rect.get("visible")),
+              (previous_rect, next_rect))
+        check("episode buttons are laid out separately",
+              bool(previous_rect and next_rect)
+              and previous_rect["x"] < next_rect["x"],
+              (previous_rect, next_rect))
+        app.ctl.click("previousEpisodeButton")
+        state = app.ctl.wait_for(
+            lambda s: s["player"]["itemId"] == previous_id
+            and s["player"]["active"] and not s["player"]["loading"]
+            and s["player"]["hasNextEpisode"],
+            30, description="previous episode")
+        check("previous episode button changes the item",
+              state["player"]["itemId"] == previous_id,
+              (previous_id, state["player"]["itemId"]))
+        app.ctl.click("nextEpisodeButton")
+        state = app.ctl.wait_for(
+            lambda s: s["player"]["itemId"] == middle_id,
+            30, description="next episode")
+        check("next episode button changes the item",
+              state["player"]["itemId"] == middle_id,
+              (middle_id, state["player"]["itemId"]))
+
+        app.ctl.key("P")
+        state = app.ctl.wait_for(
+            lambda s: s.get("miniPlayer") is True and s["width"] <= 600, 10,
+            description="mini player")
+        check("mini player shrinks the window", state["width"] <= 600
+              and state["player"]["active"], (state["width"], state["player"]["active"]))
+        time.sleep(0.5)
+        app.shot("m56-player-mini.png")
+        app.ctl.key("P")
+        state = app.ctl.wait_for(
+            lambda s: s.get("miniPlayer") is False and s["width"] > 1000, 10,
+            description="mini player restore")
+        check("mini player restores the window", state["width"] > 1000
+              and state["player"]["active"], (state["width"], state["player"]["active"]))
+        app.ctl.key("Escape")
+        app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
+                         description="episode player closed")
 
     app.ctl.click("rail-settings")
     app.ctl.wait_for(lambda s: s["screen"] == "settings", 10, description="settings")

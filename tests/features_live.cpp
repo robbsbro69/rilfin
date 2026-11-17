@@ -366,6 +366,19 @@ int main(int argc, char *argv[])
     settings.setSubtitlePosition(QStringLiteral("bottom"));
     ok("subtitle style settings");
 
+    settings.setTimeDisplay(QStringLiteral("remaining"));
+    if (settings.timeDisplay() != QStringLiteral("remaining")) {
+        return fail("time display setting", QStringLiteral("not applied"));
+    }
+    {
+        ConfigStore reloaded;
+        if (reloaded.timeDisplay() != QStringLiteral("remaining")) {
+            return fail("time display persist", QStringLiteral("not persisted"));
+        }
+    }
+    settings.setTimeDisplay(QStringLiteral("endsAt"));
+    ok("time display setting");
+
     config.setHiddenLibraryIds({ QStringLiteral("library-b"), QStringLiteral("library-c") });
     config.setLibraryOrderIds({ QStringLiteral("library-c"), QStringLiteral("library-b") });
     if (!config.save()) {

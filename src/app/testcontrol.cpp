@@ -354,6 +354,8 @@ void TestControl::handleCommand(QLocalSocket *socket, const QString &line)
         reply = logoutCommand();
     } else if (command == QStringLiteral("play")) {
         reply = playCommand(argument);
+    } else if (command == QStringLiteral("rect")) {
+        reply = rectCommand(argument);
     } else {
         reply.insert(QStringLiteral("ok"), false);
         reply.insert(QStringLiteral("error"), QStringLiteral("unknown command"));
@@ -866,6 +868,24 @@ QJsonObject TestControl::framePumpCommand(bool enabled)
     return reply;
 }
 
+QJsonObject TestControl::rectCommand(const QString &objectName)
+{
+    QQuickItem *item = findItem(objectName);
+    if (!item) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("item not found") } };
+    }
+    const QPointF origin = item->mapToScene(QPointF(0, 0));
+    QJsonObject reply;
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("x"), origin.x());
+    reply.insert(QStringLiteral("y"), origin.y());
+    reply.insert(QStringLiteral("width"), item->width());
+    reply.insert(QStringLiteral("height"), item->height());
+    reply.insert(QStringLiteral("visible"), item->isVisible());
+    return reply;
+}
+
 QJsonObject TestControl::playCommand(const QString &itemId)
 {
     if (!m_backend || itemId.trimmed().isEmpty()) {
@@ -927,6 +947,7 @@ QJsonObject TestControl::stateObject() const
     state.insert(QStringLiteral("focus"), focusDescription(win));
     state.insert(QStringLiteral("width"), win->width());
     state.insert(QStringLiteral("height"), win->height());
+    state.insert(QStringLiteral("miniPlayer"), win->property("miniPlayer").toBool());
     state.insert(QStringLiteral("visible"), win->isVisible());
     state.insert(QStringLiteral("exposed"), win->isExposed());
     state.insert(QStringLiteral("windowActive"), win->isActive());
@@ -1085,6 +1106,7 @@ QJsonObject TestControl::stateObject() const
         playback.insert(QStringLiteral("videoHeight"), player->videoHeight());
         playback.insert(QStringLiteral("droppedFrames"), player->droppedFrames());
         playback.insert(QStringLiteral("title"), player->title());
+        playback.insert(QStringLiteral("itemId"), player->itemId());
         playback.insert(QStringLiteral("badge"), player->badge());
         playback.insert(QStringLiteral("playbackQuality"), player->playbackQuality());
         playback.insert(QStringLiteral("qualityLabel"), player->qualityLabel());
@@ -1118,6 +1140,14 @@ QJsonObject TestControl::stateObject() const
                         QJsonArray::fromVariantList(player->chapters()));
         playback.insert(QStringLiteral("currentChapter"), player->currentChapter());
         playback.insert(QStringLiteral("currentChapterName"), player->currentChapterName());
+        playback.insert(QStringLiteral("timeDisplay"), player->timeDisplay());
+        playback.insert(QStringLiteral("endTimeLabel"), player->endTimeLabel());
+        playback.insert(QStringLiteral("remainingSeconds"), player->remainingSeconds());
+        playback.insert(QStringLiteral("bufferedRanges"),
+                        QJsonArray::fromVariantList(player->bufferedRanges()));
+        playback.insert(QStringLiteral("hasPreviousEpisode"),
+                        player->hasPreviousEpisode());
+        playback.insert(QStringLiteral("hasNextEpisode"), player->hasNextEpisode());
         playback.insert(QStringLiteral("error"), player->errorMessage());
         playback.insert(QStringLiteral("upNextVisible"), player->isUpNextVisible());
         playback.insert(QStringLiteral("skipButtonVisible"), player->isSkipButtonVisible());
@@ -1284,6 +1314,8 @@ QJsonObject TestControl::stateObject() const
                              m_backend->settings()->subtitleBackground());
         settingsState.insert(QStringLiteral("subtitlePosition"),
                              m_backend->settings()->subtitlePosition());
+        settingsState.insert(QStringLiteral("timeDisplay"),
+                             m_backend->settings()->timeDisplay());
         settingsState.insert(QStringLiteral("theme"),
                              m_backend->settings()->theme());
         settingsState.insert(QStringLiteral("accentColor"),

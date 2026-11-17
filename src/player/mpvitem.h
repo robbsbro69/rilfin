@@ -23,6 +23,7 @@ class MpvItem : public MpvAbstractItem
     Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged)
     Q_PROPERTY(bool eofReached READ eofReached NOTIFY eofReachedChanged)
     Q_PROPERTY(double bufferingPercent READ bufferingPercent NOTIFY bufferingChanged)
+    Q_PROPERTY(QVariantList bufferedRanges READ bufferedRanges NOTIFY bufferedRangesChanged)
 
 public:
     explicit MpvItem(QQuickItem *parent = nullptr);
@@ -44,6 +45,7 @@ public:
     QVariantList tracks() const;
     bool eofReached() const;
     double bufferingPercent() const;
+    QVariantList bufferedRanges() const;
 
     Q_INVOKABLE void load(const QString &url);
     Q_INVOKABLE void addSubtitle(const QString &url,
@@ -66,6 +68,7 @@ signals:
     void tracksChanged();
     void eofReachedChanged();
     void bufferingChanged();
+    void bufferedRangesChanged();
 
     void fileStarted();
     void fileLoaded();
@@ -90,4 +93,5 @@ private:
     QVariantList m_tracks;
     bool m_eofReached = false;
     double m_bufferingPercent = 100.0;
+    QVariantList m_bufferedRanges;
 };

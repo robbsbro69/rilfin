@@ -678,6 +678,15 @@ FocusScope {
                         }
 
                         OptionRow {
+                            objectName: "timeDisplayRow"
+                            label: qsTr("Time display")
+                            prefix: "timeDisplay-"
+                            currentValue: root.controller.timeDisplay
+                            options: root.controller.timeDisplays
+                            onSelected: (value) => root.controller.setTimeDisplay(value)
+                        }
+
+                        OptionRow {
                             objectName: "hdrToneMappingRow"
                             label: qsTr("HDR tone mapping")
                             prefix: "hdrToneMapping-"

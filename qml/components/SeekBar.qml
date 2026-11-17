@@ -10,6 +10,7 @@ Item {
     property int barHeight: Theme.playerProgressHeight
     property bool showHandle: true
     property var markers: []
+    property var bufferedRanges: []
 
     signal seekRequested(real value)
 
@@ -40,6 +41,23 @@ Item {
         height: root.barHeight
         radius: Theme.radiusPill
         color: Theme.lineStrong
+    }
+
+    Repeater {
+        model: root.bufferedRanges
+
+        Rectangle {
+            required property var modelData
+
+            anchors.verticalCenter: parent.verticalCenter
+            x: root.width * Math.max(0, Math.min(1, modelData.start))
+            width: root.width * Math.max(0, Math.min(1,
+                modelData.end - modelData.start))
+            height: root.barHeight
+            radius: Theme.radiusPill
+            color: Theme.textTertiary
+            opacity: 0.45
+        }
     }
 
     Rectangle {

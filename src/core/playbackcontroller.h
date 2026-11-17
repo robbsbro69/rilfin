@@ -85,6 +85,12 @@ class PlaybackController : public QObject
     Q_PROPERTY(QVariantList chapters READ chapters NOTIFY chaptersChanged)
     Q_PROPERTY(int currentChapter READ currentChapter NOTIFY currentChapterChanged)
     Q_PROPERTY(QString currentChapterName READ currentChapterName NOTIFY currentChapterChanged)
+    Q_PROPERTY(QString timeDisplay READ timeDisplay NOTIFY timeDisplayChanged)
+    Q_PROPERTY(QString endTimeLabel READ endTimeLabel NOTIFY clockChanged)
+    Q_PROPERTY(int remainingSeconds READ remainingSeconds NOTIFY clockChanged)
+    Q_PROPERTY(QVariantList bufferedRanges READ bufferedRanges NOTIFY bufferedRangesChanged)
+    Q_PROPERTY(bool hasPreviousEpisode READ hasPreviousEpisode NOTIFY episodeNeighborsChanged)
+    Q_PROPERTY(bool hasNextEpisode READ hasNextEpisode NOTIFY episodeNeighborsChanged)
 
 public:
     explicit PlaybackController(ConfigStore *config, ApiClient *api, QObject *parent = nullptr);
@@ -155,6 +161,12 @@ public:
     QVariantList chapters() const;
     int currentChapter() const;
     QString currentChapterName() const;
+    QString timeDisplay() const;
+    QString endTimeLabel() const;
+    int remainingSeconds() const;
+    QVariantList bufferedRanges() const;
+    bool hasPreviousEpisode() const;
+    bool hasNextEpisode() const;
 
     Q_INVOKABLE void attachVideo(QObject *item);
     Q_INVOKABLE void play(const QString &itemId, qint64 startTicks);
@@ -186,6 +198,8 @@ public:
     Q_INVOKABLE void nextChapter();
     Q_INVOKABLE void previousChapter();
     Q_INVOKABLE void seekToChapter(int index);
+    Q_INVOKABLE void cycleTimeDisplay();
+    Q_INVOKABLE void playPrevious();
     Q_INVOKABLE void playNext();
     Q_INVOKABLE void cancelUpNext();
     Q_INVOKABLE void skipSegment();
@@ -220,6 +234,10 @@ signals:
     void subtitleStyleChanged();
     void chaptersChanged();
     void currentChapterChanged();
+    void timeDisplayChanged();
+    void clockChanged();
+    void bufferedRangesChanged();
+    void episodeNeighborsChanged();
     void finished();
 
 private:
@@ -285,6 +303,7 @@ private:
     void updateSegmentState();
     void setupTrickplay();
     void fetchNextEpisode();
+    void fetchEpisodeNeighbors(int generation);
     void showUpNext(const MediaItem &item);
     void clearUpNext();
     void setError(const QString &message);
@@ -330,6 +349,7 @@ private:
     Source m_source;
     QVector<Source> m_sources;
     QVariantList m_audioTracks;
+    QVariantList m_bufferedRanges;
     QVariantList m_subtitleTracks;
 
     QString m_itemId;
@@ -343,6 +363,8 @@ private:
     QString m_videoCodec;
     QString m_audioCodec;
     QString m_nextEpisodeId;
+    MediaItem m_previousEpisode;
+    MediaItem m_nextEpisode;
     QString m_playMethod;
     QString m_transcodeReason;
     QString m_videoRange;
@@ -389,6 +411,8 @@ private:
     bool m_awaitingVideo = false;
     bool m_forceTranscode = false;
     bool m_hdrActive = false;
+    bool m_neighborsLoaded = false;
+    bool m_pendingUpNext = false;
     bool m_skipVisible = false;
     bool m_creditsTriggered = false;
     bool m_trickplayAvailable = false;

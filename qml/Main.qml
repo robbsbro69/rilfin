@@ -5,10 +5,12 @@ import Reel
 Window {
     id: root
 
-    width: Theme.windowDefaultWidth
-    height: Theme.windowDefaultHeight
-    minimumWidth: Theme.windowMinimumWidth
-    minimumHeight: Theme.windowMinimumHeight
+    property int windowWidth: Theme.windowDefaultWidth
+    property int windowHeight: Theme.windowDefaultHeight
+    width: windowWidth
+    height: windowHeight
+    minimumWidth: miniPlayer ? Theme.miniPlayerMinWidth : Theme.windowMinimumWidth
+    minimumHeight: miniPlayer ? Theme.miniPlayerMinHeight : Theme.windowMinimumHeight
     visible: true
     color: Theme.background
     title: qsTr("Reel")
@@ -68,6 +70,11 @@ Window {
     }
 
     property string activeSection: "home"
+    property bool miniPlayer: false
+    property int restoreWindowX: 0
+    property int restoreWindowY: 0
+    property int restoreWindowWidth: Theme.windowDefaultWidth
+    property int restoreWindowHeight: Theme.windowDefaultHeight
     property bool detailVisible: false
     property string detailItemId: ""
     property string detailReturnSection: "home"
@@ -77,6 +84,36 @@ Window {
     property string pendingLibraryId: ""
     property string pendingLibraryName: ""
     property string pendingLibraryCollectionType: ""
+
+    function toggleMiniPlayer() {
+        if (root.visibility === Window.FullScreen) {
+            root.visibility = Window.Windowed
+            return
+        }
+        if (root.miniPlayer) {
+            root.exitMiniPlayer()
+        } else {
+            root.enterMiniPlayer()
+        }
+    }
+
+    function enterMiniPlayer() {
+        root.restoreWindowX = root.x
+        root.restoreWindowY = root.y
+        root.restoreWindowWidth = root.width
+        root.restoreWindowHeight = root.height
+        root.miniPlayer = true
+        root.windowWidth = Theme.miniPlayerWidth
+        root.windowHeight = Theme.miniPlayerHeight
+    }
+
+    function exitMiniPlayer() {
+        root.miniPlayer = false
+        root.windowWidth = root.restoreWindowWidth
+        root.windowHeight = root.restoreWindowHeight
+        root.x = root.restoreWindowX
+        root.y = root.restoreWindowY
+    }
 
     readonly property bool homeVisible: activeSection === "home"
     readonly property bool favoritesVisible: activeSection === "favorites"
@@ -486,6 +523,9 @@ Window {
         function onActiveChanged() {
             if (app.player.active) {
                 return
+            }
+            if (root.miniPlayer) {
+                root.exitMiniPlayer()
             }
             app.home.refresh()
             if (root.detailVisible) {

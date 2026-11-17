@@ -42,9 +42,9 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 - `src/core/searchcontroller.*` — 250 ms debounce, stale-request cancellation.
 - `src/core/settingscontroller.*` — preferences (languages, playback quality,
   direct-play-only, audio passthrough, exclusive audio, HDR tone mapping,
-  subtitle size/background/position, cache limit, theme, accent, scale, poster
-  size, corners, dimming, motion, scroll speed, MPRIS) and the resolved
-  `ThemePalette`.
+  subtitle size/background/position, time display, cache limit, theme, accent,
+  scale, poster size, corners, dimming, motion, scroll speed, MPRIS) and the
+  resolved `ThemePalette`.
 - `src/core/playbackcontroller.*` — see below. `trickplay.*` and
   `mediasegments.*` contain the parsing/selection logic as testable plain C++.
 - `src/core/themepalette.*` — official colour sets for the eight themes, accent
@@ -74,8 +74,8 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
   `hwdec=auto-safe`, OpenGL), maps Jellyfin audio and subtitle streams to mpv
   track ids, handles external subtitle URLs, resume, preferred languages,
   audio passthrough/exclusive output, HDR tone mapping, playback speed,
-  aspect/zoom, subtitle delay/style, chapters, Skip intro/credits and Up Next,
-  and reports
+  aspect/zoom, subtitle delay/style, chapters, previous/next episode, time
+  display, buffered ranges, Skip intro/credits and Up Next, and reports
   `/Sessions/Playing`, `/Progress`, `/Stopped` with the PlaySessionId,
   MediaSourceId and PlayMethod.
   Stream/subtitle/transcode auth goes through mpv `http-header-fields`, never
@@ -111,8 +111,9 @@ When `REEL_TEST_CONTROL=1`, Reel listens on
 `$XDG_RUNTIME_DIR/reel-test-<pid>.sock` and answers one-line commands:
 `key`, `text`, `click`, `hover`, `pointer <action> <item> <x> <y>`,
 `screenshot`, `state`, `resize`, `wheel`, `frameStats`, `render`,
-`framePump`, `frameStatsReset`, `memoryTrim`, `accessibility <objectName>` and
-`logout`. `state` returns screen/focus, player state, open menus, seek-bar
+`framePump`, `frameStatsReset`, `memoryTrim`, `accessibility <objectName>`,
+`play <itemId>`, `rect <objectName>` and `logout`. `state` returns screen/focus,
+player state, open menus, seek-bar
 fractions, Home/grid scroll, themes, libraries, settings, image-cache counters,
 Home tile image counts and RSS/PSS. `key` accepts modifiers such as
 `Shift+Tab`, `Ctrl+A` and `Ctrl+V`. Test instances get the Wayland app id
@@ -180,15 +181,12 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
 
 ## Known issues
 
-- **Home idle memory is over target.** The latest Milestone 4 measurement is a
-  raw median of PSS 218,571 kB (213.4 MiB) and RSS 252,252 kB (246.3 MiB) at a
-  Hyprland tiled size of 1900×1032 (1920×1080 requested), with the visible
-  artwork loaded (3 images; NVIDIA GTX 1650, OpenGL ES 3.2). After a one-pass
-  Home scroll loads 21 row images into the 4 MiB cache, the same package
-  measures PSS 223,402 kB (218.2 MiB) and RSS 257,084 kB (251.1 MiB). The
-  budget is PSS ≤ 200 MB. This is raw, measured and not normalised. Remaining
-  cost is mostly Qt Quick scene-graph/swapchain and NVIDIA driver memory;
-  further gains would need structural changes such as lazy-loading the
+- **Home idle memory is over target.** The latest Milestone 5.6 measurement is a
+  raw median of PSS 218,342 kB (213.2 MiB) and RSS 253,504 kB (247.5 MiB) over
+  three runs at a Hyprland tiled size of 1900×1032 (1920×1080 requested).
+  The budget is PSS ≤ 200 MB. This is raw, measured and not normalised.
+  Remaining cost is mostly Qt Quick scene-graph/swapchain and NVIDIA driver
+  memory; further gains would need structural changes such as lazy-loading the
   libmpv/FFmpeg plugin or removing SVG/Effects dependencies.
 - **Keep depth 24 / stencil 8.** Removing depth/stencil, and even keeping only
   stencil 8, rendered all artwork black on Hyprland/NVIDIA. The conventional
@@ -214,6 +212,10 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
 - **HDR is tone-mapped, not passed through.** Qt Quick's OpenGL surface is SDR,
   so HDR10/HLG/Dolby Vision content is tone-mapped to SDR. The test server has
   HDR items and the selected mapping is applied and reported in stats.
+- **Mini player is not a compositor PiP window.** It shrinks the main window to
+  480×270 and shows a compact control bar. Wayland/Hyprland does not guarantee
+  always-on-top, so Reel does not force it. Pressing `P` in fullscreen exits
+  fullscreen first.
 - **Remote subtitle search/download is not implemented yet.** Jellyfin exposes
   `/Items/{id}/RemoteSearch/Subtitles/{language}` and its download counterpart,
   but the test account receives HTTP 403 and no subtitle provider is configured,
@@ -254,10 +256,11 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
    switching and isolated caches, without mixing tokens or artwork.
 5. **Offline downloads** — queue direct-play files, track progress and play
    downloaded media without the server, then sync playback position.
-6. **Playback parity** — Milestone 5.1–5.4 cover transcoding/quality, audio
-   passthrough, HDR tone mapping, speed, aspect/zoom, subtitle delay/style and
-   chapters. Remaining: remote subtitle search/download and a
-   media-source/version picker.
+6. **Playback parity** — Milestone 5.1–5.4 and 5.6 cover transcoding/quality,
+   audio passthrough, HDR tone mapping, speed, aspect/zoom, subtitles, chapters,
+   time display, buffered ranges, episode navigation and mini player.
+   Remaining: remote subtitle search/download, a media-source/version picker,
+   repeat/shuffle and cast/remote-player control.
 7. **Android and remote control** — a companion remote/second-screen path
    (network control of an existing session), keeping the desktop client the
    source of truth and avoiding a second player stack.

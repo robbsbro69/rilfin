@@ -53,6 +53,9 @@ that feels like a premium streaming app while staying light on memory.
 - Playback speed, aspect-ratio overrides and zoom
 - Skip intro / credits and seek-bar thumbnails (when the server provides them)
 - Chapter list, chapter markers on the seek bar, and previous/next chapter keys
+- Previous/next episode buttons, elapsed/remaining/“Ends at” time display and
+  buffered ranges on the seek bar
+- Mini player mode for keeping playback visible in a small window
 - Up Next card with autoplay for the next episode
 - Media keys and desktop media controls via MPRIS
 
@@ -61,8 +64,8 @@ that feels like a premium streaming app while staying light on memory.
   Macchiato and Latte, Tokyo Night, Gruvbox Dark, Nord and Rosé Pine
 - Accent colours, interface scale, poster size, corner style, backdrop
   dimming, reduced motion and scroll speed
-- Playback quality, direct-play-only mode, audio passthrough, HDR tone mapping
-  and audio device control
+- Playback quality, direct-play-only mode, audio passthrough, HDR tone mapping,
+  audio device control and the player time-display mode
 - Reorder and hide libraries, and pick an icon for each one
 - Fully keyboard-driven, with mouse and touchpad support everywhere
 
@@ -168,6 +171,8 @@ Windows and macOS are not supported for now.
 | V | Cycle aspect ratio |
 | + / - | Zoom in / out |
 | 0 | Reset zoom |
+| P | Toggle mini player |
+| PageUp / PageDown | Previous / next episode |
 | Z / X | Subtitle delay − / + 0.1 s |
 | Shift+Z | Reset subtitle delay |
 | , / . | Previous / next chapter |

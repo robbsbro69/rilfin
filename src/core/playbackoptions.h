@@ -42,6 +42,13 @@ int subtitlePositionValue(const QString &position);
 QString subtitlePositionLabel(const QString &position);
 QVariantList subtitlePositionOptions();
 
+QString defaultTimeDisplay();
+bool isTimeDisplay(const QString &mode);
+QString normalizeTimeDisplay(const QString &mode);
+QString timeDisplayLabel(const QString &mode);
+QString nextTimeDisplay(const QString &mode);
+QVariantList timeDisplayOptions();
+
 QString defaultAspectMode();
 bool isAspectMode(const QString &mode);
 QString aspectOverrideValue(const QString &mode);

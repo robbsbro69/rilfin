@@ -21,6 +21,7 @@ MpvItem::MpvItem(QQuickItem *parent)
     observeProperty(QStringLiteral("height"), MPV_FORMAT_INT64);
     observeProperty(QStringLiteral("frame-drop-count"), MPV_FORMAT_INT64);
     observeProperty(QStringLiteral("cache-buffering-state"), MPV_FORMAT_INT64);
+    observeProperty(QStringLiteral("demuxer-cache-state"), MPV_FORMAT_NODE);
 
     setupConnections();
 }
@@ -120,6 +121,11 @@ double MpvItem::bufferingPercent() const
     return m_bufferingPercent;
 }
 
+QVariantList MpvItem::bufferedRanges() const
+{
+    return m_bufferedRanges;
+}
+
 void MpvItem::load(const QString &url)
 {
     commandBlocking(QVariantList{ QStringLiteral("loadfile"), url });
@@ -216,6 +222,25 @@ void MpvItem::onPropertyChanged(const QString &property, const QVariant &value)
         if (m_droppedFrames != dropped) {
             m_droppedFrames = dropped;
             emit droppedFramesChanged();
+        }
+    } else if (property == QStringLiteral("demuxer-cache-state")) {
+        QVariantList ranges;
+        const QVariantMap state = value.toMap();
+        for (const QVariant &entry :
+             state.value(QStringLiteral("seekable-ranges")).toList()) {
+            const QVariantMap range = entry.toMap();
+            const double start = range.value(QStringLiteral("start")).toDouble();
+            const double end = range.value(QStringLiteral("end")).toDouble();
+            if (end > start) {
+                QVariantMap item;
+                item.insert(QStringLiteral("start"), start);
+                item.insert(QStringLiteral("end"), end);
+                ranges.append(item);
+            }
+        }
+        if (m_bufferedRanges != ranges) {
+            m_bufferedRanges = ranges;
+            emit bufferedRangesChanged();
         }
     } else if (property == QStringLiteral("cache-buffering-state")) {
         m_bufferingPercent = qBound(0.0, value.toDouble(), 100.0);

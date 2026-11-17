@@ -41,8 +41,9 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 - `src/core/librarycontroller.*` — paged `/Items` grid with sort/filter state.
 - `src/core/searchcontroller.*` — 250 ms debounce, stale-request cancellation.
 - `src/core/settingscontroller.*` — preferences (languages, playback quality,
-  direct-play-only, cache limit, theme, accent, scale, poster size, corners,
-  dimming, motion, scroll speed, MPRIS) and the resolved `ThemePalette`.
+  direct-play-only, audio passthrough, exclusive audio, HDR tone mapping,
+  cache limit, theme, accent, scale, poster size, corners, dimming, motion,
+  scroll speed, MPRIS) and the resolved `ThemePalette`.
 - `src/core/playbackcontroller.*` — see below. `trickplay.*` and
   `mediasegments.*` contain the parsing/selection logic as testable plain C++.
 - `src/core/themepalette.*` — official colour sets for the eight themes, accent
@@ -71,12 +72,16 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
   direct stream or HLS transcode, sets up mpv through `mpvqt` (`vo=libmpv`,
   `hwdec=auto-safe`, OpenGL), maps Jellyfin audio and subtitle streams to mpv
   track ids, handles external subtitle URLs, resume, preferred languages,
-  Skip intro/credits and Up Next, and reports `/Sessions/Playing`, `/Progress`,
-  `/Stopped` with the PlaySessionId, MediaSourceId and PlayMethod.
+  audio passthrough/exclusive output, HDR tone mapping, playback speed,
+  aspect/zoom, Skip intro/credits and Up Next, and reports
+  `/Sessions/Playing`, `/Progress`, `/Stopped` with the PlaySessionId,
+  MediaSourceId and PlayMethod.
   Stream/subtitle/transcode auth goes through mpv `http-header-fields`, never
   query parameters; an `api_key` in a server transcode URL is stripped.
 - `src/core/playbackprofiles.*` — quality presets, DeviceProfile construction,
   direct/direct-stream/transcode selection and transcode URL sanitisation.
+- `src/core/playbackoptions.*` — audio passthrough/HDR/aspect/speed mappings,
+  HDR range detection and player option lists.
 - The player overlay is a `Loader` that only instantiates while playback is
   active, so mpv and the hardware decoder are not created at startup.
 
@@ -198,6 +203,14 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
   HLS transcode when the file is above the limit or incompatible. Direct play
   only mode refuses those items. The test server has no multi-version items, so
   the media-source/version picker could not be exercised live.
+- **Audio passthrough needs a compatible output.** It passes AC3/E-AC3/DTS/
+  TrueHD bitstreams to an HDMI receiver. On this test machine (PipeWire, no
+  receiver) an AC3 item does not start with passthrough on; the setting is off
+  by default and the UI tells the user to turn it off in that case. Exclusive
+  output has the same caveat.
+- **HDR is tone-mapped, not passed through.** Qt Quick's OpenGL surface is SDR,
+  so HDR10/HLG/Dolby Vision content is tone-mapped to SDR. The test server has
+  HDR items and the selected mapping is applied and reported in stats.
 - **Remote trailers.** Web-page trailer URLs need an external resolver such as
   yt-dlp in mpv; direct video URLs work. Credentials are never sent to
   external hosts.
@@ -234,9 +247,9 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
    switching and isolated caches, without mixing tokens or artwork.
 5. **Offline downloads** — queue direct-play files, track progress and play
    downloaded media without the server, then sync playback position.
-6. **Playback parity** — continue Milestone 5 with audio passthrough, HDR tone
-   mapping, playback speed, subtitle delay/styling/search, chapters and a
-   media-source/version picker.
+6. **Playback parity** — Milestone 5.1/5.2 cover transcoding/quality, audio
+   passthrough, HDR tone mapping, speed and aspect/zoom. Next: subtitle
+   delay/styling/search, chapters and a media-source/version picker.
 7. **Android and remote control** — a companion remote/second-screen path
    (network control of an existing session), keeping the desktop client the
    source of truth and avoiding a second player stack.

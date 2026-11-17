@@ -3,6 +3,7 @@
 #include "authmanager.h"
 #include "configstore.h"
 #include "images/imagecache.h"
+#include "playbackoptions.h"
 #include "playbackprofiles.h"
 #include "themepalette.h"
 
@@ -35,6 +36,12 @@ SettingsController::SettingsController(ConfigStore *config,
     connect(m_config, &ConfigStore::playbackQualityChanged,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::directPlayOnlyChanged,
+            this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::audioPassthroughChanged,
+            this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::audioExclusiveChanged,
+            this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::hdrToneMappingChanged,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::appearanceChanged,
             this, &SettingsController::appearanceChanged);
@@ -89,6 +96,26 @@ bool SettingsController::directPlayOnly() const
 QVariantList SettingsController::playbackQualities() const
 {
     return playbackQualityOptions();
+}
+
+bool SettingsController::audioPassthrough() const
+{
+    return m_config->audioPassthrough();
+}
+
+bool SettingsController::audioExclusive() const
+{
+    return m_config->audioExclusive();
+}
+
+QString SettingsController::hdrToneMapping() const
+{
+    return m_config->hdrToneMapping();
+}
+
+QVariantList SettingsController::hdrToneMappings() const
+{
+    return hdrToneMappingOptions();
 }
 
 QString SettingsController::theme() const
@@ -221,6 +248,24 @@ void SettingsController::setPlaybackQuality(const QString &quality)
 void SettingsController::setDirectPlayOnly(bool directPlayOnly)
 {
     m_config->setDirectPlayOnly(directPlayOnly);
+    savePreferences();
+}
+
+void SettingsController::setAudioPassthrough(bool enabled)
+{
+    m_config->setAudioPassthrough(enabled);
+    savePreferences();
+}
+
+void SettingsController::setAudioExclusive(bool enabled)
+{
+    m_config->setAudioExclusive(enabled);
+    savePreferences();
+}
+
+void SettingsController::setHdrToneMapping(const QString &mode)
+{
+    m_config->setHdrToneMapping(mode);
     savePreferences();
 }
 

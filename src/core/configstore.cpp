@@ -1,5 +1,6 @@
 #include "configstore.h"
 
+#include "playbackoptions.h"
 #include "playbackprofiles.h"
 #include "themepalette.h"
 
@@ -441,6 +442,51 @@ void ConfigStore::setDirectPlayOnly(bool directPlayOnly)
     emit directPlayOnlyChanged();
 }
 
+bool ConfigStore::audioPassthrough() const
+{
+    return m_audioPassthrough;
+}
+
+void ConfigStore::setAudioPassthrough(bool enabled)
+{
+    if (m_audioPassthrough == enabled) {
+        return;
+    }
+    m_audioPassthrough = enabled;
+    emit audioPassthroughChanged();
+}
+
+bool ConfigStore::audioExclusive() const
+{
+    return m_audioExclusive;
+}
+
+void ConfigStore::setAudioExclusive(bool enabled)
+{
+    if (m_audioExclusive == enabled) {
+        return;
+    }
+    m_audioExclusive = enabled;
+    emit audioExclusiveChanged();
+}
+
+QString ConfigStore::hdrToneMapping() const
+{
+    return m_hdrToneMapping;
+}
+
+void ConfigStore::setHdrToneMapping(const QString &mode)
+{
+    const QString normalized = isHdrToneMappingId(mode)
+        ? mode.trimmed().toLower()
+        : defaultHdrToneMappingId();
+    if (m_hdrToneMapping == normalized) {
+        return;
+    }
+    m_hdrToneMapping = normalized;
+    emit hdrToneMappingChanged();
+}
+
 QString ConfigStore::ensureDeviceId()
 {
     if (m_deviceId.isEmpty()) {
@@ -510,6 +556,9 @@ bool ConfigStore::save(QString *errorMessage)
     object.insert(QStringLiteral("showInMediaControls"), m_showInMediaControls);
     object.insert(QStringLiteral("playbackQuality"), m_playbackQuality);
     object.insert(QStringLiteral("directPlayOnly"), m_directPlayOnly);
+    object.insert(QStringLiteral("audioPassthrough"), m_audioPassthrough);
+    object.insert(QStringLiteral("audioExclusive"), m_audioExclusive);
+    object.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
     object.insert(QStringLiteral("hiddenLibraryIds"), QJsonArray::fromStringList(m_hiddenLibraryIds));
     object.insert(QStringLiteral("libraryOrderIds"), QJsonArray::fromStringList(m_libraryOrderIds));
     object.insert(QStringLiteral("libraryIcons"), QJsonObject::fromVariantMap(m_libraryIcons));
@@ -591,6 +640,15 @@ void ConfigStore::apply(const QJsonObject &object)
         ? quality
         : defaultPlaybackQualityId();
     m_directPlayOnly = object.value(QStringLiteral("directPlayOnly")).toBool(false);
+    m_audioPassthrough =
+        object.value(QStringLiteral("audioPassthrough")).toBool(false);
+    m_audioExclusive =
+        object.value(QStringLiteral("audioExclusive")).toBool(false);
+    const QString toneMapping =
+        object.value(QStringLiteral("hdrToneMapping")).toString().trimmed().toLower();
+    m_hdrToneMapping = isHdrToneMappingId(toneMapping)
+        ? toneMapping
+        : defaultHdrToneMappingId();
     m_hiddenLibraryIds.clear();
     for (const QJsonValue &value :
          object.value(QStringLiteral("hiddenLibraryIds")).toArray()) {

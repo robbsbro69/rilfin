@@ -22,6 +22,10 @@ class SettingsController : public QObject
     Q_PROPERTY(QString playbackQuality READ playbackQuality NOTIFY preferencesChanged)
     Q_PROPERTY(bool directPlayOnly READ directPlayOnly NOTIFY preferencesChanged)
     Q_PROPERTY(QVariantList playbackQualities READ playbackQualities CONSTANT)
+    Q_PROPERTY(bool audioPassthrough READ audioPassthrough NOTIFY preferencesChanged)
+    Q_PROPERTY(bool audioExclusive READ audioExclusive NOTIFY preferencesChanged)
+    Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping NOTIFY preferencesChanged)
+    Q_PROPERTY(QVariantList hdrToneMappings READ hdrToneMappings CONSTANT)
     Q_PROPERTY(QString theme READ theme NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int interfaceScale READ interfaceScale NOTIFY appearanceChanged)
@@ -56,6 +60,10 @@ public:
     QString playbackQuality() const;
     bool directPlayOnly() const;
     QVariantList playbackQualities() const;
+    bool audioPassthrough() const;
+    bool audioExclusive() const;
+    QString hdrToneMapping() const;
+    QVariantList hdrToneMappings() const;
     QString theme() const;
     QString accentColor() const;
     int interfaceScale() const;
@@ -80,6 +88,9 @@ public:
     Q_INVOKABLE void setShowInMediaControls(bool show);
     Q_INVOKABLE void setPlaybackQuality(const QString &quality);
     Q_INVOKABLE void setDirectPlayOnly(bool directPlayOnly);
+    Q_INVOKABLE void setAudioPassthrough(bool enabled);
+    Q_INVOKABLE void setAudioExclusive(bool enabled);
+    Q_INVOKABLE void setHdrToneMapping(const QString &mode);
     Q_INVOKABLE void setTheme(const QString &theme);
     Q_INVOKABLE void setAccentColor(const QString &accent);
     Q_INVOKABLE void setInterfaceScale(int scale);

@@ -1,0 +1,244 @@
+#include "playbackoptions.h"
+
+#include <QHash>
+#include <QJsonObject>
+#include <QStringList>
+
+#include <cmath>
+
+namespace {
+
+constexpr double minimumSpeed = 0.5;
+constexpr double maximumSpeed = 2.0;
+constexpr double speedStep = 0.25;
+
+QString normalizedId(const QString &id)
+{
+    return id.trimmed().toLower();
+}
+
+QString numberLabel(double value)
+{
+    return QString::number(value, 'g', 3);
+}
+
+} // namespace
+
+QString audioSpdifValue()
+{
+    return QStringLiteral("ac3,eac3,dts,dts-hd,truehd");
+}
+
+QString defaultHdrToneMappingId()
+{
+    return QStringLiteral("auto");
+}
+
+bool isHdrToneMappingId(const QString &id)
+{
+    const QString normalized = normalizedId(id);
+    return normalized == QStringLiteral("auto")
+        || normalized == QStringLiteral("bt.2390")
+        || normalized == QStringLiteral("mobius")
+        || normalized == QStringLiteral("reinhard")
+        || normalized == QStringLiteral("hable")
+        || normalized == QStringLiteral("clip");
+}
+
+QString hdrToneMappingValue(const QString &id)
+{
+    const QString normalized = normalizedId(id);
+    if (isHdrToneMappingId(normalized)) {
+        return normalized;
+    }
+    return defaultHdrToneMappingId();
+}
+
+QString hdrToneMappingLabel(const QString &id)
+{
+    const QString normalized = hdrToneMappingValue(id);
+    static const QHash<QString, QString> labels{
+        { QStringLiteral("auto"), QStringLiteral("Auto") },
+        { QStringLiteral("bt.2390"), QStringLiteral("BT.2390") },
+        { QStringLiteral("mobius"), QStringLiteral("Mobius") },
+        { QStringLiteral("reinhard"), QStringLiteral("Reinhard") },
+        { QStringLiteral("hable"), QStringLiteral("Hable") },
+        { QStringLiteral("clip"), QStringLiteral("Clip (no tone map)") },
+    };
+    return labels.value(normalized, normalized);
+}
+
+QString hdrComputePeakValue(const QString &id)
+{
+    const QString normalized = hdrToneMappingValue(id);
+    if (normalized == QStringLiteral("auto")) {
+        return QStringLiteral("auto");
+    }
+    if (normalized == QStringLiteral("clip")) {
+        return QStringLiteral("no");
+    }
+    return QStringLiteral("yes");
+}
+
+QVariantList hdrToneMappingOptions()
+{
+    QVariantList options;
+    const QStringList ids{
+        QStringLiteral("auto"),
+        QStringLiteral("bt.2390"),
+        QStringLiteral("mobius"),
+        QStringLiteral("reinhard"),
+        QStringLiteral("hable"),
+        QStringLiteral("clip"),
+    };
+    for (const QString &id : ids) {
+        QVariantMap option;
+        option.insert(QStringLiteral("value"), id);
+        option.insert(QStringLiteral("label"), hdrToneMappingLabel(id));
+        options.append(option);
+    }
+    return options;
+}
+
+bool isHdrRangeType(const QString &rangeType)
+{
+    QString normalized = rangeType.trimmed().toUpper();
+    normalized.remove(QLatin1Char(' '));
+    normalized.remove(QLatin1Char('_'));
+    normalized.remove(QLatin1Char('-'));
+    if (normalized.isEmpty() || normalized == QStringLiteral("SDR")
+        || normalized == QStringLiteral("UNKNOWN")) {
+        return false;
+    }
+    return normalized.startsWith(QStringLiteral("HDR"))
+        || normalized.contains(QStringLiteral("DOVI"))
+        || normalized == QStringLiteral("HLG");
+}
+
+QString hdrRangeLabel(const QString &rangeType)
+{
+    QString normalized = rangeType.trimmed().toUpper();
+    normalized.remove(QLatin1Char(' '));
+    normalized.remove(QLatin1Char('_'));
+    normalized.remove(QLatin1Char('-'));
+    if (normalized.isEmpty() || normalized == QStringLiteral("UNKNOWN")) {
+        return QString();
+    }
+    if (normalized.startsWith(QStringLiteral("DOVI"))) {
+        return QStringLiteral("Dolby Vision");
+    }
+    if (normalized == QStringLiteral("HDR10PLUS")) {
+        return QStringLiteral("HDR10+");
+    }
+    if (normalized == QStringLiteral("HDR10")) {
+        return QStringLiteral("HDR10");
+    }
+    if (normalized == QStringLiteral("HLG")) {
+        return QStringLiteral("HLG");
+    }
+    return rangeType.trimmed();
+}
+
+VideoRangeInfo detectVideoRange(const QJsonArray &mediaStreams)
+{
+    VideoRangeInfo info;
+    for (const QJsonValue &value : mediaStreams) {
+        const QJsonObject stream = value.toObject();
+        if (stream.value(QStringLiteral("Type")).toString()
+            != QStringLiteral("Video")) {
+            continue;
+        }
+        info.range = stream.value(QStringLiteral("VideoRange")).toString().trimmed();
+        info.rangeType =
+            stream.value(QStringLiteral("VideoRangeType")).toString().trimmed();
+        info.hdr = isHdrRangeType(info.rangeType)
+            || info.range.compare(QStringLiteral("HDR"), Qt::CaseInsensitive) == 0;
+        break;
+    }
+    return info;
+}
+
+QString defaultAspectMode()
+{
+    return QStringLiteral("auto");
+}
+
+bool isAspectMode(const QString &mode)
+{
+    const QString normalized = normalizedId(mode);
+    return normalized == QStringLiteral("auto")
+        || normalized == QStringLiteral("16:9")
+        || normalized == QStringLiteral("4:3")
+        || normalized == QStringLiteral("2.35:1");
+}
+
+QString aspectOverrideValue(const QString &mode)
+{
+    const QString normalized = normalizedId(mode);
+    if (normalized == QStringLiteral("auto")) {
+        return QStringLiteral("-2");
+    }
+    if (isAspectMode(normalized)) {
+        return normalized;
+    }
+    return QStringLiteral("-2");
+}
+
+QString aspectModeLabel(const QString &mode)
+{
+    const QString normalized = normalizedId(mode);
+    if (!isAspectMode(normalized) || normalized == QStringLiteral("auto")) {
+        return QStringLiteral("Auto");
+    }
+    return normalized;
+}
+
+QVariantList aspectModeOptions()
+{
+    QVariantList options;
+    const QStringList ids{
+        QStringLiteral("auto"),
+        QStringLiteral("16:9"),
+        QStringLiteral("4:3"),
+        QStringLiteral("2.35:1"),
+    };
+    for (const QString &id : ids) {
+        QVariantMap option;
+        option.insert(QStringLiteral("value"), id);
+        option.insert(QStringLiteral("label"), aspectModeLabel(id));
+        options.append(option);
+    }
+    return options;
+}
+
+double clampPlaybackSpeed(double speed)
+{
+    if (!std::isfinite(speed)) {
+        return 1.0;
+    }
+    return qBound(minimumSpeed, speed, maximumSpeed);
+}
+
+double steppedPlaybackSpeed(double speed, int direction)
+{
+    const double base = clampPlaybackSpeed(speed);
+    const double step = direction < 0 ? -speedStep : direction > 0 ? speedStep : 0.0;
+    return clampPlaybackSpeed(std::round((base + step) / speedStep) * speedStep);
+}
+
+QString playbackSpeedLabel(double speed)
+{
+    return numberLabel(clampPlaybackSpeed(speed)) + QStringLiteral("×");
+}
+
+QVariantList playbackSpeedOptions()
+{
+    QVariantList options;
+    for (double speed = minimumSpeed; speed <= maximumSpeed + 0.001; speed += speedStep) {
+        QVariantMap option;
+        option.insert(QStringLiteral("value"), speed);
+        option.insert(QStringLiteral("label"), playbackSpeedLabel(speed));
+        options.append(option);
+    }
+    return options;
+}

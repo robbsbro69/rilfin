@@ -1,3 +1,4 @@
+#include "core/playbackoptions.h"
 #include "core/playbackprofiles.h"
 
 #include <QJsonArray>
@@ -179,6 +180,88 @@ int main()
             return fail("playback method", QStringLiteral("selection is wrong"));
         }
         ok("playback method");
+    }
+
+
+    {
+        if (audioSpdifValue() != QStringLiteral("ac3,eac3,dts,dts-hd,truehd")) {
+            return fail("audio passthrough", audioSpdifValue());
+        }
+        ok("audio passthrough option");
+    }
+
+    {
+        if (defaultHdrToneMappingId() != QStringLiteral("auto")
+            || !isHdrToneMappingId(QStringLiteral("bt.2390"))
+            || isHdrToneMappingId(QStringLiteral("nope"))
+            || hdrToneMappingValue(QStringLiteral("bar")) != QStringLiteral("auto")
+            || hdrComputePeakValue(QStringLiteral("auto")) != QStringLiteral("auto")
+            || hdrComputePeakValue(QStringLiteral("clip")) != QStringLiteral("no")
+            || hdrComputePeakValue(QStringLiteral("mobius")) != QStringLiteral("yes")) {
+            return fail("hdr tone mapping", QStringLiteral("mapping is wrong"));
+        }
+        const QVariantList options = hdrToneMappingOptions();
+        if (options.size() != 6
+            || options.first().toMap().value(QStringLiteral("value")).toString()
+                != QStringLiteral("auto")) {
+            return fail("hdr tone mapping options", QStringLiteral("options are wrong"));
+        }
+        ok("hdr tone mapping options");
+    }
+
+    {
+        if (!isHdrRangeType(QStringLiteral("HDR10"))
+            || !isHdrRangeType(QStringLiteral("HDR10Plus"))
+            || !isHdrRangeType(QStringLiteral("HLG"))
+            || !isHdrRangeType(QStringLiteral("DOVIWithHDR10"))
+            || isHdrRangeType(QStringLiteral("SDR"))
+            || isHdrRangeType(QStringLiteral("Unknown"))) {
+            return fail("hdr detection", QStringLiteral("range detection is wrong"));
+        }
+
+        QJsonArray streams;
+        QJsonObject video;
+        video.insert(QStringLiteral("Type"), QStringLiteral("Video"));
+        video.insert(QStringLiteral("VideoRange"), QStringLiteral("HDR"));
+        video.insert(QStringLiteral("VideoRangeType"), QStringLiteral("HDR10"));
+        streams.append(video);
+        const VideoRangeInfo info = detectVideoRange(streams);
+        if (!info.hdr || info.range != QStringLiteral("HDR")
+            || info.rangeType != QStringLiteral("HDR10")
+            || hdrRangeLabel(info.rangeType) != QStringLiteral("HDR10")) {
+            return fail("hdr stream detection", QStringLiteral("stream detection is wrong"));
+        }
+        ok("hdr detection");
+    }
+
+    {
+        if (defaultAspectMode() != QStringLiteral("auto")
+            || aspectOverrideValue(QStringLiteral("auto")) != QStringLiteral("-2")
+            || aspectOverrideValue(QStringLiteral("4:3")) != QStringLiteral("4:3")
+            || aspectOverrideValue(QStringLiteral("2.35:1")) != QStringLiteral("2.35:1")
+            || !isAspectMode(QStringLiteral("16:9"))
+            || isAspectMode(QStringLiteral("stretch"))) {
+            return fail("aspect modes", QStringLiteral("mapping is wrong"));
+        }
+        if (aspectModeOptions().size() != 4) {
+            return fail("aspect options", QStringLiteral("expected four modes"));
+        }
+        ok("aspect modes");
+    }
+
+    {
+        if (!qFuzzyCompare(clampPlaybackSpeed(0.1), 0.5)
+            || !qFuzzyCompare(clampPlaybackSpeed(10.0), 2.0)
+            || !qFuzzyCompare(clampPlaybackSpeed(1.0), 1.0)
+            || !qFuzzyCompare(steppedPlaybackSpeed(1.0, 1), 1.25)
+            || !qFuzzyCompare(steppedPlaybackSpeed(1.0, -1), 0.75)
+            || playbackSpeedLabel(1.0) != QStringLiteral("1×")) {
+            return fail("playback speed", QStringLiteral("clamping or stepping is wrong"));
+        }
+        if (playbackSpeedOptions().size() != 7) {
+            return fail("playback speed options", QStringLiteral("expected seven speeds"));
+        }
+        ok("playback speed");
     }
 
     out() << "all playback profile checks passed" << Qt::endl;

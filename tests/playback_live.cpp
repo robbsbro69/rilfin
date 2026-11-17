@@ -1,6 +1,7 @@
 #include "core/apiclient.h"
 #include "core/authmanager.h"
 #include "core/configstore.h"
+#include "core/playbackoptions.h"
 #include "core/playbackprofiles.h"
 #include "sessionguard.h"
 
@@ -183,7 +184,7 @@ int main(int argc, char *argv[])
     itemsQuery.addQueryItem(QStringLiteral("includeItemTypes"),
                             QStringLiteral("Movie,Episode"));
     itemsQuery.addQueryItem(QStringLiteral("recursive"), QStringLiteral("true"));
-    itemsQuery.addQueryItem(QStringLiteral("limit"), QStringLiteral("100"));
+    itemsQuery.addQueryItem(QStringLiteral("limit"), QStringLiteral("500"));
     itemsQuery.addQueryItem(QStringLiteral("fields"), QStringLiteral("MediaSources"));
     itemsQuery.addQueryItem(QStringLiteral("enableImages"), QStringLiteral("false"));
     itemsQuery.addQueryItem(QStringLiteral("sortBy"), QStringLiteral("DateCreated"));
@@ -331,6 +332,33 @@ int main(int argc, char *argv[])
                     QStringLiteral("response is not an HLS playlist"));
     }
     ok("transcode playlist with header auth");
+
+    bool hdrFound = false;
+    QString hdrRangeType;
+    for (const QJsonValue &value : items) {
+        const QJsonObject item = value.toObject();
+        for (const QJsonValue &sourceValue :
+             item.value(QStringLiteral("MediaSources")).toArray()) {
+            const QJsonObject source = sourceValue.toObject();
+            const VideoRangeInfo info = detectVideoRange(
+                source.value(QStringLiteral("MediaStreams")).toArray());
+            if (info.hdr) {
+                hdrFound = true;
+                hdrRangeType = info.rangeType;
+                break;
+            }
+        }
+        if (hdrFound) {
+            break;
+        }
+    }
+    if (!hdrFound) {
+        return fail("hdr metadata", QStringLiteral("no HDR item in the test library"));
+    }
+    if (hdrRangeLabel(hdrRangeType).isEmpty()) {
+        return fail("hdr metadata", QStringLiteral("HDR item has no range label"));
+    }
+    ok("hdr metadata");
 
     sessionGuard.cleanup();
     if (auth.isAuthenticated()) {

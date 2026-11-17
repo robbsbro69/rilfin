@@ -59,6 +59,23 @@ class PlaybackController : public QObject
     Q_PROPERTY(bool transcoded READ isTranscoded NOTIFY playbackMethodChanged)
     Q_PROPERTY(int sourceBitrate READ sourceBitrate NOTIFY playbackMethodChanged)
     Q_PROPERTY(QString transcodeReason READ transcodeReason NOTIFY playbackMethodChanged)
+    Q_PROPERTY(double playbackSpeed READ playbackSpeed NOTIFY playbackSpeedChanged)
+    Q_PROPERTY(QString playbackSpeedLabel READ playbackSpeedLabel NOTIFY playbackSpeedChanged)
+    Q_PROPERTY(QVariantList playbackSpeedOptions READ playbackSpeedOptions CONSTANT)
+    Q_PROPERTY(QString aspectMode READ aspectMode NOTIFY aspectModeChanged)
+    Q_PROPERTY(QString aspectLabel READ aspectLabel NOTIFY aspectModeChanged)
+    Q_PROPERTY(QVariantList aspectModes READ aspectModes CONSTANT)
+    Q_PROPERTY(double videoZoom READ videoZoom NOTIFY videoZoomChanged)
+    Q_PROPERTY(bool audioPassthrough READ audioPassthrough NOTIFY audioOptionsChanged)
+    Q_PROPERTY(bool audioExclusive READ audioExclusive NOTIFY audioOptionsChanged)
+    Q_PROPERTY(QString audioOutputMode READ audioOutputMode NOTIFY audioOptionsChanged)
+    Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping NOTIFY hdrToneMappingChanged)
+    Q_PROPERTY(QString hdrToneMappingLabel READ hdrToneMappingLabel NOTIFY hdrToneMappingChanged)
+    Q_PROPERTY(QVariantList hdrToneMappings READ hdrToneMappings CONSTANT)
+    Q_PROPERTY(QString videoRange READ videoRange NOTIFY hdrChanged)
+    Q_PROPERTY(QString videoRangeType READ videoRangeType NOTIFY hdrChanged)
+    Q_PROPERTY(QString videoRangeLabel READ videoRangeLabel NOTIFY hdrChanged)
+    Q_PROPERTY(bool hdrActive READ isHdrActive NOTIFY hdrChanged)
 
 public:
     explicit PlaybackController(ConfigStore *config, ApiClient *api, QObject *parent = nullptr);
@@ -104,6 +121,23 @@ public:
     bool isTranscoded() const;
     int sourceBitrate() const;
     QString transcodeReason() const;
+    double playbackSpeed() const;
+    QString playbackSpeedLabel() const;
+    QVariantList playbackSpeedOptions() const;
+    QString aspectMode() const;
+    QString aspectLabel() const;
+    QVariantList aspectModes() const;
+    double videoZoom() const;
+    bool audioPassthrough() const;
+    bool audioExclusive() const;
+    QString audioOutputMode() const;
+    QString hdrToneMapping() const;
+    QString hdrToneMappingLabel() const;
+    QVariantList hdrToneMappings() const;
+    QString videoRange() const;
+    QString videoRangeType() const;
+    QString videoRangeLabel() const;
+    bool isHdrActive() const;
 
     Q_INVOKABLE void attachVideo(QObject *item);
     Q_INVOKABLE void play(const QString &itemId, qint64 startTicks);
@@ -121,6 +155,15 @@ public:
     Q_INVOKABLE void selectAudio(int index);
     Q_INVOKABLE void selectSubtitle(int index);
     Q_INVOKABLE void setPlaybackQuality(const QString &quality);
+    Q_INVOKABLE void setPlaybackSpeed(double speed);
+    Q_INVOKABLE void adjustPlaybackSpeed(int direction);
+    Q_INVOKABLE void setAspectMode(const QString &mode);
+    Q_INVOKABLE void cycleAspectMode();
+    Q_INVOKABLE void setVideoZoom(double zoom);
+    Q_INVOKABLE void adjustVideoZoom(double delta);
+    Q_INVOKABLE void setAudioPassthrough(bool enabled);
+    Q_INVOKABLE void setAudioExclusive(bool enabled);
+    Q_INVOKABLE void setHdrToneMapping(const QString &mode);
     Q_INVOKABLE void playNext();
     Q_INVOKABLE void cancelUpNext();
     Q_INVOKABLE void skipSegment();
@@ -145,6 +188,12 @@ signals:
     void trickplayChanged();
     void qualityChanged();
     void playbackMethodChanged();
+    void playbackSpeedChanged();
+    void aspectModeChanged();
+    void videoZoomChanged();
+    void audioOptionsChanged();
+    void hdrToneMappingChanged();
+    void hdrChanged();
     void finished();
 
 private:
@@ -178,6 +227,8 @@ private:
         QString transcodingProtocol;
         QString transcodingContainer;
         QString playMethod;
+        QString videoRange;
+        QString videoRangeType;
         int bitrate = 0;
     };
 
@@ -186,6 +237,8 @@ private:
     void fetchItemAndPlaybackInfo(int generation);
     void startPlayback(int generation);
     void configureMpv();
+    void applyAudioOptions();
+    void applyHdrOptions();
     void loadMedia(int generation);
     void onFileLoaded();
     void onEndFile(const QString &reason);
@@ -264,10 +317,15 @@ private:
     QString m_nextEpisodeId;
     QString m_playMethod;
     QString m_transcodeReason;
+    QString m_videoRange;
+    QString m_videoRangeType;
+    QString m_aspectMode = QStringLiteral("auto");
     int m_videoWidth = 0;
     int m_videoHeight = 0;
     int m_droppedFrames = -1;
     int m_sourceBitrate = 0;
+    double m_playbackSpeed = 1.0;
+    double m_videoZoom = 0.0;
 
     QVariantMap m_upNext;
     QVector<MediaSegment> m_segments;
@@ -299,6 +357,7 @@ private:
     bool m_finishedEmitted = false;
     bool m_awaitingVideo = false;
     bool m_forceTranscode = false;
+    bool m_hdrActive = false;
     bool m_skipVisible = false;
     bool m_creditsTriggered = false;
     bool m_trickplayAvailable = false;

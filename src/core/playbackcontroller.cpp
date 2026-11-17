@@ -2,6 +2,7 @@
 
 #include "apiclient.h"
 #include "configstore.h"
+#include "playbackoptions.h"
 #include "playbackprofiles.h"
 #include "player/mpvitem.h"
 
@@ -14,6 +15,7 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -80,6 +82,18 @@ PlaybackController::PlaybackController(ConfigStore *config, ApiClient *api, QObj
 
     connect(m_config, &ConfigStore::playbackQualityChanged,
             this, &PlaybackController::qualityChanged);
+    connect(m_config, &ConfigStore::audioPassthroughChanged, this, [this] {
+        applyAudioOptions();
+        emit audioOptionsChanged();
+    });
+    connect(m_config, &ConfigStore::audioExclusiveChanged, this, [this] {
+        applyAudioOptions();
+        emit audioOptionsChanged();
+    });
+    connect(m_config, &ConfigStore::hdrToneMappingChanged, this, [this] {
+        applyHdrOptions();
+        emit hdrToneMappingChanged();
+    });
 
     m_progressTimer->setInterval(10000);
     connect(m_progressTimer, &QTimer::timeout, this, [this] { reportProgress(); });
@@ -309,6 +323,108 @@ int PlaybackController::sourceBitrate() const
 QString PlaybackController::transcodeReason() const
 {
     return m_transcodeReason;
+}
+
+double PlaybackController::playbackSpeed() const
+{
+    return m_playbackSpeed;
+}
+
+QString PlaybackController::playbackSpeedLabel() const
+{
+    return ::playbackSpeedLabel(m_playbackSpeed);
+}
+
+QVariantList PlaybackController::playbackSpeedOptions() const
+{
+    return ::playbackSpeedOptions();
+}
+
+QString PlaybackController::aspectMode() const
+{
+    return m_aspectMode;
+}
+
+QString PlaybackController::aspectLabel() const
+{
+    return ::aspectModeLabel(m_aspectMode);
+}
+
+QVariantList PlaybackController::aspectModes() const
+{
+    return aspectModeOptions();
+}
+
+double PlaybackController::videoZoom() const
+{
+    return m_videoZoom;
+}
+
+bool PlaybackController::audioPassthrough() const
+{
+    return m_config->audioPassthrough();
+}
+
+bool PlaybackController::audioExclusive() const
+{
+    return m_config->audioExclusive();
+}
+
+QString PlaybackController::audioOutputMode() const
+{
+    if (m_config->audioPassthrough()) {
+        return m_config->audioExclusive()
+            ? QStringLiteral("Passthrough · exclusive")
+            : QStringLiteral("Passthrough");
+    }
+    return m_config->audioExclusive()
+        ? QStringLiteral("Exclusive")
+        : QStringLiteral("Decode");
+}
+
+QString PlaybackController::hdrToneMapping() const
+{
+    return m_config->hdrToneMapping();
+}
+
+QString PlaybackController::hdrToneMappingLabel() const
+{
+    return ::hdrToneMappingLabel(m_config->hdrToneMapping());
+}
+
+QVariantList PlaybackController::hdrToneMappings() const
+{
+    return ::hdrToneMappingOptions();
+}
+
+QString PlaybackController::videoRange() const
+{
+    return m_videoRange;
+}
+
+QString PlaybackController::videoRangeType() const
+{
+    return m_videoRangeType;
+}
+
+QString PlaybackController::videoRangeLabel() const
+{
+    const QString label = hdrRangeLabel(m_videoRangeType);
+    if (!label.isEmpty()) {
+        return label;
+    }
+    if (m_videoRange.compare(QStringLiteral("HDR"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("HDR");
+    }
+    if (m_videoRange.compare(QStringLiteral("SDR"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("SDR");
+    }
+    return m_videoRange;
+}
+
+bool PlaybackController::isHdrActive() const
+{
+    return m_hdrActive;
 }
 
 QVariantMap PlaybackController::trickplayInfo() const
@@ -659,6 +775,105 @@ void PlaybackController::setPlaybackQuality(const QString &quality)
     }
 }
 
+void PlaybackController::setPlaybackSpeed(double speed)
+{
+    const double clamped = clampPlaybackSpeed(speed);
+    if (qFuzzyCompare(m_playbackSpeed, clamped)) {
+        return;
+    }
+    m_playbackSpeed = clamped;
+    if (m_video) {
+        m_video->setPropertyBlocking(QStringLiteral("speed"), m_playbackSpeed);
+    }
+    emit playbackSpeedChanged();
+}
+
+void PlaybackController::adjustPlaybackSpeed(int direction)
+{
+    setPlaybackSpeed(steppedPlaybackSpeed(m_playbackSpeed, direction));
+}
+
+void PlaybackController::setAspectMode(const QString &mode)
+{
+    const QString normalized = isAspectMode(mode) ? mode.trimmed().toLower()
+                                                  : defaultAspectMode();
+    if (m_aspectMode == normalized) {
+        return;
+    }
+    m_aspectMode = normalized;
+    if (m_video) {
+        m_video->setPropertyBlocking(QStringLiteral("video-aspect-override"),
+                                     aspectOverrideValue(m_aspectMode));
+    }
+    emit aspectModeChanged();
+}
+
+void PlaybackController::cycleAspectMode()
+{
+    static const QStringList modes{
+        QStringLiteral("auto"),
+        QStringLiteral("16:9"),
+        QStringLiteral("4:3"),
+        QStringLiteral("2.35:1"),
+    };
+    const int index = modes.indexOf(m_aspectMode);
+    setAspectMode(modes.value((index + 1) % modes.size()));
+}
+
+void PlaybackController::setVideoZoom(double zoom)
+{
+    const double clamped = qBound(-2.0, std::isfinite(zoom) ? zoom : 0.0, 2.0);
+    if (qFuzzyCompare(m_videoZoom + 1.0, clamped + 1.0)) {
+        return;
+    }
+    m_videoZoom = clamped;
+    if (m_video) {
+        m_video->setPropertyBlocking(QStringLiteral("video-zoom"), m_videoZoom);
+    }
+    emit videoZoomChanged();
+}
+
+void PlaybackController::adjustVideoZoom(double delta)
+{
+    setVideoZoom(m_videoZoom + delta);
+}
+
+void PlaybackController::setAudioPassthrough(bool enabled)
+{
+    if (m_config->audioPassthrough() == enabled) {
+        return;
+    }
+    m_config->setAudioPassthrough(enabled);
+    QString error;
+    if (!m_config->save(&error)) {
+        qWarning().noquote() << "Could not save the audio passthrough preference:" << error;
+    }
+}
+
+void PlaybackController::setAudioExclusive(bool enabled)
+{
+    if (m_config->audioExclusive() == enabled) {
+        return;
+    }
+    m_config->setAudioExclusive(enabled);
+    QString error;
+    if (!m_config->save(&error)) {
+        qWarning().noquote() << "Could not save the exclusive audio preference:" << error;
+    }
+}
+
+void PlaybackController::setHdrToneMapping(const QString &mode)
+{
+    if (!isHdrToneMappingId(mode) || m_config->hdrToneMapping() == mode) {
+        return;
+    }
+    m_config->setHdrToneMapping(mode);
+    QString error;
+    if (!m_config->save(&error)) {
+        qWarning().noquote() << "Could not save the HDR tone mapping preference:" << error;
+    }
+}
+
 void PlaybackController::playNext()
 {
     if (!m_nextEpisodeId.isEmpty()) {
@@ -706,6 +921,12 @@ void PlaybackController::resetState()
     m_errorMessage.clear();
     m_playMethod.clear();
     m_transcodeReason.clear();
+    m_videoRange.clear();
+    m_videoRangeType.clear();
+    m_hdrActive = false;
+    m_playbackSpeed = 1.0;
+    m_aspectMode = defaultAspectMode();
+    m_videoZoom = 0.0;
     m_hwdec.clear();
     m_videoCodec.clear();
     m_audioCodec.clear();
@@ -750,6 +971,10 @@ void PlaybackController::resetState()
     emit technicalChanged();
     emit droppedFramesChanged();
     emit playbackMethodChanged();
+    emit playbackSpeedChanged();
+    emit aspectModeChanged();
+    emit videoZoomChanged();
+    emit hdrChanged();
     emit upNextChanged();
     emit upNextSecondsChanged();
     emit skipChanged();
@@ -847,10 +1072,17 @@ void PlaybackController::fetchItemAndPlaybackInfo(int generation)
                                 stream.isForced =
                                     streamObject.value(QStringLiteral("IsForced")).toBool();
                                 if (stream.type == QStringLiteral("Audio")
-                                    || stream.type == QStringLiteral("Subtitle")) {
+                                    || stream.type == QStringLiteral("Subtitle")
+                                    || stream.type == QStringLiteral("Video")) {
                                     source.streams.append(stream);
                                 }
                             }
+
+                            const VideoRangeInfo range =
+                                detectVideoRange(object.value(QStringLiteral("MediaStreams"))
+                                                     .toArray());
+                            source.videoRange = range.range;
+                            source.videoRangeType = range.rangeType;
 
                             const QFileInfo fileInfo(source.path);
                             source.playLocal = !forceStream() && fileInfo.exists()
@@ -941,6 +1173,10 @@ void PlaybackController::startPlayback(int generation)
     m_source.playLocal = m_source.playLocal && chosenMethod == QStringLiteral("DirectPlay");
     m_source.playMethod = chosenMethod;
     m_playMethod = chosenMethod;
+    m_videoRange = m_source.videoRange;
+    m_videoRangeType = m_source.videoRangeType;
+    m_hdrActive = isHdrRangeType(m_videoRangeType)
+        || m_videoRange.compare(QStringLiteral("HDR"), Qt::CaseInsensitive) == 0;
     m_sourceBitrate = m_source.bitrate;
     m_transcodeReason.clear();
     if (chosenMethod != QStringLiteral("DirectPlay") && !m_source.transcodingUrl.isEmpty()) {
@@ -954,6 +1190,7 @@ void PlaybackController::startPlayback(int generation)
 
     setMetadata(m_item, m_source);
     emit playbackMethodChanged();
+    emit hdrChanged();
     fetchSegments(generation, m_itemId);
     setupTrickplay();
 
@@ -993,6 +1230,39 @@ void PlaybackController::configureMpv()
     m_video->setPropertyBlocking(QStringLiteral("pause"), false);
     m_video->setPropertyBlocking(QStringLiteral("volume"), m_volume);
     m_video->setPropertyBlocking(QStringLiteral("mute"), false);
+    m_video->setPropertyBlocking(QStringLiteral("audio-pitch-correction"), true);
+    m_video->setPropertyBlocking(QStringLiteral("speed"), m_playbackSpeed);
+    m_video->setPropertyBlocking(QStringLiteral("video-aspect-override"),
+                                 aspectOverrideValue(m_aspectMode));
+    m_video->setPropertyBlocking(QStringLiteral("video-zoom"), m_videoZoom);
+    applyAudioOptions();
+    applyHdrOptions();
+}
+
+void PlaybackController::applyAudioOptions()
+{
+    if (!m_video) {
+        return;
+    }
+    m_video->setPropertyBlocking(QStringLiteral("audio-spdif"),
+                                 m_config->audioPassthrough() ? audioSpdifValue()
+                                                              : QString());
+    m_video->setPropertyBlocking(QStringLiteral("audio-exclusive"),
+                                 m_config->audioExclusive());
+}
+
+void PlaybackController::applyHdrOptions()
+{
+    if (!m_video) {
+        return;
+    }
+    m_video->setPropertyBlocking(QStringLiteral("tone-mapping"),
+                                 hdrToneMappingValue(m_config->hdrToneMapping()));
+    m_video->setPropertyBlocking(QStringLiteral("hdr-compute-peak"),
+                                 hdrComputePeakValue(m_config->hdrToneMapping()));
+    m_video->setPropertyBlocking(QStringLiteral("target-peak"), QStringLiteral("auto"));
+    m_video->setPropertyBlocking(QStringLiteral("target-colorspace-hint"),
+                                 QStringLiteral("auto"));
 }
 
 void PlaybackController::loadMedia(int generation)

@@ -18,6 +18,9 @@ class ConfigStore : public QObject
     Q_PROPERTY(bool showInMediaControls READ showInMediaControls WRITE setShowInMediaControls NOTIFY showInMediaControlsChanged)
     Q_PROPERTY(QString playbackQuality READ playbackQuality WRITE setPlaybackQuality NOTIFY playbackQualityChanged)
     Q_PROPERTY(bool directPlayOnly READ isDirectPlayOnly WRITE setDirectPlayOnly NOTIFY directPlayOnlyChanged)
+    Q_PROPERTY(bool audioPassthrough READ audioPassthrough WRITE setAudioPassthrough NOTIFY audioPassthroughChanged)
+    Q_PROPERTY(bool audioExclusive READ audioExclusive WRITE setAudioExclusive NOTIFY audioExclusiveChanged)
+    Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping WRITE setHdrToneMapping NOTIFY hdrToneMappingChanged)
     Q_PROPERTY(QStringList hiddenLibraryIds READ hiddenLibraryIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QStringList libraryOrderIds READ libraryOrderIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QVariantMap libraryIcons READ libraryIcons NOTIFY libraryPreferencesChanged)
@@ -58,6 +61,12 @@ public:
     void setPlaybackQuality(const QString &quality);
     bool isDirectPlayOnly() const;
     void setDirectPlayOnly(bool directPlayOnly);
+    bool audioPassthrough() const;
+    void setAudioPassthrough(bool enabled);
+    bool audioExclusive() const;
+    void setAudioExclusive(bool enabled);
+    QString hdrToneMapping() const;
+    void setHdrToneMapping(const QString &mode);
 
     QStringList hiddenLibraryIds() const;
     void setHiddenLibraryIds(const QStringList &ids);
@@ -105,6 +114,9 @@ signals:
     void showInMediaControlsChanged();
     void playbackQualityChanged();
     void directPlayOnlyChanged();
+    void audioPassthroughChanged();
+    void audioExclusiveChanged();
+    void hdrToneMappingChanged();
     void libraryPreferencesChanged();
     void appearanceChanged();
 
@@ -124,6 +136,9 @@ private:
     bool m_showInMediaControls = true;
     QString m_playbackQuality = QStringLiteral("auto");
     bool m_directPlayOnly = false;
+    bool m_audioPassthrough = false;
+    bool m_audioExclusive = false;
+    QString m_hdrToneMapping = QStringLiteral("auto");
     QStringList m_hiddenLibraryIds;
     QStringList m_libraryOrderIds;
     QVariantMap m_libraryIcons;

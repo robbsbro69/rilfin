@@ -157,6 +157,54 @@ class ReelApp:
         shutil.rmtree(self.root, ignore_errors=True)
 
 
+def server_config(app: ReelApp) -> dict:
+    path = app.root / "config/reel/config.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def server_items(app: ReelApp, params: dict) -> list[dict]:
+    import urllib.parse
+    import urllib.request
+
+    config = server_config(app)
+    server = config.get("serverUrl", "http://localhost:8096").rstrip("/")
+    device_id = config.get("deviceId", "reel-test")
+    token = config.get("accessToken", "")
+    query = urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        f"{server}/Items?{query}",
+        headers={
+            "Authorization": (
+                'MediaBrowser Client="Reel", Device="Reel test", '
+                f'DeviceId="{device_id}", Version="0.1.0", Token="{token}"'
+            )
+        })
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read().decode()).get("Items", [])
+
+
+def find_hdr_item(app: ReelApp) -> tuple[str, str] | None:
+    config = server_config(app)
+    items = server_items(app, {
+        "userId": config.get("userId", ""),
+        "includeItemTypes": "Movie,Episode",
+        "recursive": "true",
+        "limit": "500",
+        "fields": "MediaSources",
+        "enableImages": "false",
+    })
+    for item in items:
+        for source in item.get("MediaSources", []):
+            for stream in source.get("MediaStreams", []):
+                if stream.get("Type") != "Video":
+                    continue
+                range_type = (stream.get("VideoRangeType") or "").upper()
+                if (range_type.startswith("HDR") or "DOVI" in range_type
+                        or range_type == "HLG"):
+                    return item["Id"], range_type
+    return None
+
+
 def wait_home(app: ReelApp, seconds: float = 12.0) -> dict:
     time.sleep(seconds)
     return app.ctl.state()
@@ -684,10 +732,39 @@ def playback_parity_section(app: ReelApp) -> None:
         lambda s: s["settings"]["directPlayOnly"] is False, 10,
         description="direct play only off")
 
+    app.ctl.click("hdrToneMapping-bt.2390")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["hdrToneMapping"] == "bt.2390", 10,
+        description="hdr tone mapping setting")
+    check("hdr tone mapping setting changes",
+          state["settings"]["hdrToneMapping"] == "bt.2390", state["settings"])
+
+    app.ctl.click("audioPassthroughToggle")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["audioPassthrough"] is True, 10,
+        description="audio passthrough on")
+    check("audio passthrough setting changes", state["settings"]["audioPassthrough"])
+    app.ctl.click("audioPassthroughToggle")
+    app.ctl.wait_for(
+        lambda s: s["settings"]["audioPassthrough"] is False, 10,
+        description="audio passthrough off")
+
+    app.ctl.click("audioExclusiveToggle")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["audioExclusive"] is True, 10,
+        description="exclusive audio on")
+    check("exclusive audio setting changes", state["settings"]["audioExclusive"])
+    app.ctl.click("audioExclusiveToggle")
+    app.ctl.wait_for(
+        lambda s: s["settings"]["audioExclusive"] is False, 10,
+        description="exclusive audio off")
+
     config_file = app.root / "config/reel/config.json"
     persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
     check("quality setting persists", persisted.get("playbackQuality") == "480p-3",
           persisted.get("playbackQuality"))
+    check("hdr tone mapping persists", persisted.get("hdrToneMapping") == "bt.2390",
+          persisted.get("hdrToneMapping"))
     app.shot("m5-playback-settings.png")
 
     app.ctl.click("rail-home")
@@ -721,6 +798,81 @@ def playback_parity_section(app: ReelApp) -> None:
     check("quality menu switches back to direct play",
           state["player"]["playMethod"] == "DirectPlay",
           (state["player"]["playMethod"], state["player"]["playbackQuality"]))
+    app.ctl.wait_for(lambda s: s["player"]["position"] > 2, 20,
+                     description="direct playback position")
+    time.sleep(2)
+
+    baseline_before = app.ctl.state()["player"]["position"]
+    time.sleep(2)
+    baseline_delta = app.ctl.state()["player"]["position"] - baseline_before
+
+    app.ctl.click("speedButton")
+    state = app.ctl.wait_for(lambda s: s.get("playerMenuSpeed") is True, 10,
+                             description="speed menu")
+    check("speed menu open", state.get("playerMenuSpeed"))
+    app.shot("m5-player-speed-menu.png")
+    app.ctl.click("speedTrackItem4")
+    state = app.ctl.wait_for(
+        lambda s: abs(s["player"]["playbackSpeed"] - 1.5) < 0.001, 10,
+        description="speed 1.5x")
+    check("speed menu sets 1.5x", abs(state["player"]["playbackSpeed"] - 1.5) < 0.001,
+          state["player"]["playbackSpeed"])
+    before = app.ctl.state()["player"]["position"]
+    time.sleep(2)
+    after = app.ctl.state()["player"]["position"]
+    fast_delta = after - before
+    check("1.5x advances the clock faster than 1x",
+          fast_delta > baseline_delta * 1.2 and fast_delta > 1.5,
+          (baseline_delta, fast_delta))
+    app.ctl.click("speedButton")
+    app.ctl.wait_for(lambda s: s.get("playerMenuSpeed") is True, 10,
+                     description="speed menu reopen")
+    app.ctl.click("speedTrackItem2")
+    state = app.ctl.wait_for(
+        lambda s: abs(s["player"]["playbackSpeed"] - 1.0) < 0.001, 10,
+        description="speed 1x")
+    check("speed menu resets to 1x", abs(state["player"]["playbackSpeed"] - 1.0) < 0.001,
+          state["player"]["playbackSpeed"])
+
+    app.ctl.click("aspectButton")
+    state = app.ctl.wait_for(lambda s: s.get("playerMenuAspect") is True, 10,
+                             description="aspect menu")
+    check("aspect menu open", state.get("playerMenuAspect"))
+    app.shot("m5-player-aspect-menu.png")
+    app.ctl.click("aspectTrackItem2")
+    state = app.ctl.wait_for(lambda s: s["player"]["aspectMode"] == "4:3", 10,
+                             description="aspect 4:3")
+    check("aspect menu sets 4:3", state["player"]["aspectMode"] == "4:3",
+          state["player"]["aspectMode"])
+    app.ctl.click("aspectButton")
+    app.ctl.wait_for(lambda s: s.get("playerMenuAspect") is True, 10,
+                     description="aspect menu reopen")
+    app.ctl.click("aspectTrackItem0")
+    state = app.ctl.wait_for(lambda s: s["player"]["aspectMode"] == "auto", 10,
+                             description="aspect auto")
+    check("aspect menu resets to auto", state["player"]["aspectMode"] == "auto",
+          state["player"]["aspectMode"])
+
+    app.ctl.key("Plus")
+    app.ctl.key("Plus")
+    state = app.ctl.wait_for(lambda s: s["player"]["videoZoom"] > 0.05, 10,
+                             description="zoom in")
+    check("zoom keys zoom in", state["player"]["videoZoom"] > 0.05,
+          state["player"]["videoZoom"])
+    app.ctl.key("0")
+    state = app.ctl.wait_for(lambda s: abs(s["player"]["videoZoom"]) < 0.001, 10,
+                             description="zoom reset")
+    check("0 resets zoom", abs(state["player"]["videoZoom"]) < 0.001,
+          state["player"]["videoZoom"])
+
+    app.ctl.resize(960, 1056)
+    time.sleep(1.5)
+    state = app.ctl.state()
+    check("player controls fit a narrow tile", state["player"]["active"]
+          and state["width"] <= 1000, (state["width"], state["player"]["active"]))
+    app.shot("m5-player-960.png")
+    app.ctl.resize(1920, 1080)
+    time.sleep(1.5)
 
     app.ctl.key("i")
     app.ctl.wait_for(lambda s: s.get("playerStatsVisible") is True, 10,
@@ -737,6 +889,48 @@ def playback_parity_section(app: ReelApp) -> None:
     persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
     check("quality menu persists the choice", persisted.get("playbackQuality") == "auto",
           persisted.get("playbackQuality"))
+
+    hdr = find_hdr_item(app)
+    if hdr is None:
+        check("HDR item available for verification", False)
+    else:
+        hdr_id, hdr_type = hdr
+        app.ctl.send(f"play {hdr_id}")
+        state = app.ctl.wait_for(
+            lambda s: s["player"]["active"] and not s["player"]["loading"]
+            and s["player"]["hdrActive"], 30, description="HDR playback")
+        check("HDR item reports its range", state["player"]["hdrActive"]
+              and state["player"]["videoRangeType"] == hdr_type,
+              (hdr_type, state["player"]["videoRangeType"]))
+        check("HDR tone mapping is applied",
+              state["player"]["hdrToneMapping"] == "bt.2390",
+              state["player"]["hdrToneMapping"])
+        check("speed resets per item", abs(state["player"]["playbackSpeed"] - 1.0) < 0.001,
+              state["player"]["playbackSpeed"])
+        check("aspect resets per item", state["player"]["aspectMode"] == "auto",
+              state["player"]["aspectMode"])
+        check("zoom resets per item", abs(state["player"]["videoZoom"]) < 0.001,
+              state["player"]["videoZoom"])
+        app.ctl.key("i")
+        app.ctl.wait_for(lambda s: s.get("playerStatsVisible") is True, 10,
+                         description="HDR stats card")
+        time.sleep(0.5)
+        app.shot("m5-player-stats-hdr.png")
+        app.ctl.key("Escape")
+        app.ctl.wait_for(lambda s: s.get("playerStatsVisible") is False, 10,
+                         description="HDR stats close")
+        app.ctl.key("Escape")
+        app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
+                         description="HDR player closed")
+
+    app.ctl.click("rail-settings")
+    app.ctl.wait_for(lambda s: s["screen"] == "settings", 10, description="settings")
+    time.sleep(0.4)
+    app.ctl.send("wheel 0 -1 12")
+    time.sleep(0.5)
+    app.ctl.click("hdrToneMapping-auto")
+    app.ctl.wait_for(lambda s: s["settings"]["hdrToneMapping"] == "auto", 10,
+                     description="hdr tone mapping reset")
 
     warnings = [line for line in app.log_text().splitlines()
                 if ".qml" in line.lower()

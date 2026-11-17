@@ -16,8 +16,10 @@ FocusScope {
     readonly property bool audioMenuOpen: audioMenu.opened
     readonly property bool subtitleMenuOpen: subtitleMenu.opened
     readonly property bool qualityMenuOpen: qualityMenu.opened
+    readonly property bool speedMenuOpen: speedMenu.opened
+    readonly property bool aspectMenuOpen: aspectMenu.opened
     readonly property bool menuOpen: audioMenuOpen || subtitleMenuOpen || qualityMenuOpen
-        || helpVisible || statsVisible
+        || speedMenuOpen || aspectMenuOpen || helpVisible || statsVisible
 
     visible: player.active
     enabled: visible
@@ -96,6 +98,8 @@ FocusScope {
         audioMenu.close()
         subtitleMenu.close()
         qualityMenu.close()
+        speedMenu.close()
+        aspectMenu.close()
     }
 
     function qualityIndex() {
@@ -113,8 +117,7 @@ FocusScope {
         if (options.length === 0) {
             return
         }
-        audioMenu.close()
-        subtitleMenu.close()
+        closeMenus()
         const list = []
         for (let i = 0; i < options.length; ++i) {
             list.push({
@@ -124,6 +127,55 @@ FocusScope {
             })
         }
         qualityMenu.openEntries(list, root.qualityIndex(), qsTr("Playback quality"))
+    }
+
+    function speedIndex() {
+        const options = root.player.playbackSpeedOptions || []
+        for (let i = 0; i < options.length; ++i) {
+            if (Math.abs(options[i].value - root.player.playbackSpeed) < 0.001) {
+                return i
+            }
+        }
+        return 0
+    }
+
+    function openSpeedMenu() {
+        const options = root.player.playbackSpeedOptions || []
+        if (options.length === 0) {
+            return
+        }
+        closeMenus()
+        const list = []
+        for (let i = 0; i < options.length; ++i) {
+            list.push({
+                index: i,
+                label: options[i].label,
+                current: Math.abs(options[i].value - root.player.playbackSpeed) < 0.001
+            })
+        }
+        speedMenu.openEntries(list, root.speedIndex(), qsTr("Playback speed"))
+    }
+
+    function openAspectMenu() {
+        const options = root.player.aspectModes || []
+        if (options.length === 0) {
+            return
+        }
+        closeMenus()
+        const list = []
+        let current = 0
+        for (let i = 0; i < options.length; ++i) {
+            const selected = options[i].value === root.player.aspectMode
+            if (selected) {
+                current = i
+            }
+            list.push({
+                index: i,
+                label: options[i].label,
+                current: selected
+            })
+        }
+        aspectMenu.openEntries(list, current, qsTr("Aspect ratio"))
     }
 
     function toggleHelp() {
@@ -154,16 +206,13 @@ FocusScope {
         if (!root.player.audioTracks || root.player.audioTracks.length === 0) {
             return
         }
-        subtitleMenu.close()
-        qualityMenu.close()
+        closeMenus()
         audioMenu.openWith(root.player.audioTracks,
                            root.player.audioTrackIndex, false, qsTr("Audio"))
     }
 
     function openSubtitleMenu() {
-        subtitleMenu.close()
-        audioMenu.close()
-        qualityMenu.close()
+        closeMenus()
         subtitleMenu.openWith(root.player.subtitleTracks,
                               root.player.subtitleTrackIndex, true, qsTr("Subtitles"))
     }
@@ -239,6 +288,24 @@ FocusScope {
             event.accepted = true
         } else if (event.key === Qt.Key_A) {
             player.cycleAudio()
+            event.accepted = true
+        } else if (event.key === Qt.Key_BracketLeft) {
+            player.adjustPlaybackSpeed(-1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_BracketRight) {
+            player.adjustPlaybackSpeed(1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_V) {
+            player.cycleAspectMode()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) {
+            player.adjustVideoZoom(0.05)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Minus) {
+            player.adjustVideoZoom(-0.05)
+            event.accepted = true
+        } else if (event.key === Qt.Key_0) {
+            player.setVideoZoom(0)
             event.accepted = true
         } else if (event.key === Qt.Key_N) {
             player.playNext()
@@ -624,6 +691,22 @@ FocusScope {
                     onClicked: root.qualityMenuOpen ? qualityMenu.close() : root.openQualityMenu()
                 }
 
+                PlayerTrackButton {
+                    id: speedButton
+                    objectName: "speedButton"
+                    iconName: "clock"
+                    label: root.player.playbackSpeedLabel
+                    onClicked: root.speedMenuOpen ? speedMenu.close() : root.openSpeedMenu()
+                }
+
+                PlayerTrackButton {
+                    id: aspectButton
+                    objectName: "aspectButton"
+                    iconName: "corners-out"
+                    label: root.player.aspectLabel
+                    onClicked: root.aspectMenuOpen ? aspectMenu.close() : root.openAspectMenu()
+                }
+
                 PlayerIconButton {
                     objectName: "helpButton"
                     iconName: "help-circle"
@@ -758,6 +841,32 @@ FocusScope {
         }
     }
 
+    TrackMenu {
+        id: speedMenu
+        menuName: "speed"
+        anchorItem: speedButton
+        onChosen: (index) => {
+            const options = root.player.playbackSpeedOptions || []
+            if (index >= 0 && index < options.length) {
+                root.player.setPlaybackSpeed(options[index].value)
+            }
+            close()
+        }
+    }
+
+    TrackMenu {
+        id: aspectMenu
+        menuName: "aspect"
+        anchorItem: aspectButton
+        onChosen: (index) => {
+            const options = root.player.aspectModes || []
+            if (index >= 0 && index < options.length) {
+                root.player.setAspectMode(options[index].value)
+            }
+            close()
+        }
+    }
+
     Rectangle {
         id: helpCard
 
@@ -807,6 +916,10 @@ FocusScope {
                         { key: "F", action: qsTr("Toggle fullscreen") },
                         { key: "S", action: qsTr("Cycle subtitles") },
                         { key: "A", action: qsTr("Cycle audio") },
+                        { key: "[ / ]", action: qsTr("Playback speed down / up") },
+                        { key: "V", action: qsTr("Cycle aspect ratio") },
+                        { key: "+ / -", action: qsTr("Zoom in / out") },
+                        { key: "0", action: qsTr("Reset zoom") },
                         { key: "N", action: qsTr("Next episode") },
                         { key: "Return", action: qsTr("Skip intro / credits") },
                         { key: "I", action: qsTr("Playback stats") },
@@ -866,6 +979,16 @@ FocusScope {
             const rows = [
                 { label: qsTr("Source"), value: source },
                 { label: qsTr("Quality"), value: root.player.qualityLabel },
+                { label: qsTr("Speed"), value: root.player.playbackSpeedLabel },
+                { label: qsTr("Aspect"), value: root.player.aspectLabel
+                    + (Math.abs(root.player.videoZoom) > 0.001
+                       ? " · zoom " + root.player.videoZoom.toFixed(2) : "") },
+                { label: qsTr("Audio output"), value: root.player.audioOutputMode },
+                { label: qsTr("HDR"), value: root.player.hdrActive
+                    ? root.player.videoRangeLabel + " · "
+                      + root.player.hdrToneMappingLabel
+                    : (root.player.videoRangeLabel !== ""
+                       ? root.player.videoRangeLabel : qsTr("SDR")) },
                 { label: qsTr("Hardware decode"),
                   value: root.player.hwdec !== "" ? root.player.hwdec : qsTr("None") },
                 { label: qsTr("Video"),

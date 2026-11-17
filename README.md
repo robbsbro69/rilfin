@@ -47,6 +47,9 @@ that feels like a premium streaming app while staying light on memory.
   server, and streams otherwise
 - Resume, watched state and progress sync with every other Jellyfin client
 - Audio and subtitle pickers, including external subtitles (e.g. from Bazarr)
+- Audio passthrough (AC3/E-AC3/DTS/TrueHD), exclusive audio output, and HDR
+  tone mapping
+- Playback speed, aspect-ratio overrides and zoom
 - Skip intro / credits and seek-bar thumbnails (when the server provides them)
 - Up Next card with autoplay for the next episode
 - Media keys and desktop media controls via MPRIS
@@ -56,6 +59,8 @@ that feels like a premium streaming app while staying light on memory.
   Macchiato and Latte, Tokyo Night, Gruvbox Dark, Nord and Rosé Pine
 - Accent colours, interface scale, poster size, corner style, backdrop
   dimming, reduced motion and scroll speed
+- Playback quality, direct-play-only mode, audio passthrough, HDR tone mapping
+  and audio device control
 - Reorder and hide libraries, and pick an icon for each one
 - Fully keyboard-driven, with mouse and touchpad support everywhere
 
@@ -157,6 +162,10 @@ Windows and macOS are not supported for now.
 | ↑ / ↓ | Volume |
 | F | Fullscreen |
 | S / A | Cycle subtitles / audio track |
+| [ / ] | Playback speed down / up |
+| V | Cycle aspect ratio |
+| + / - | Zoom in / out |
+| 0 | Reset zoom |
 | N | Next episode |
 | Enter | Skip intro / credits (when shown) |
 | I | Playback stats |

@@ -38,6 +38,8 @@ add_library(reel_core STATIC
     src/core/mediasegments.h
     src/core/personcontroller.cpp
     src/core/personcontroller.h
+    src/core/playbackoptions.cpp
+    src/core/playbackoptions.h
     src/core/playbackprofiles.cpp
     src/core/playbackprofiles.h
     src/core/searchcontroller.cpp

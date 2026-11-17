@@ -326,6 +326,25 @@ int main(int argc, char *argv[])
     settings.setDirectPlayOnly(false);
     ok("playback quality and direct-only settings");
 
+    settings.setAudioPassthrough(true);
+    settings.setAudioExclusive(true);
+    settings.setHdrToneMapping(QStringLiteral("bt.2390"));
+    if (!settings.audioPassthrough() || !settings.audioExclusive()
+        || settings.hdrToneMapping() != QStringLiteral("bt.2390")) {
+        return fail("audio and hdr settings", QStringLiteral("preferences not applied"));
+    }
+    {
+        ConfigStore reloaded;
+        if (!reloaded.audioPassthrough() || !reloaded.audioExclusive()
+            || reloaded.hdrToneMapping() != QStringLiteral("bt.2390")) {
+            return fail("audio and hdr settings persist", QStringLiteral("not persisted"));
+        }
+    }
+    settings.setAudioPassthrough(false);
+    settings.setAudioExclusive(false);
+    settings.setHdrToneMapping(QStringLiteral("auto"));
+    ok("audio and hdr settings");
+
     config.setHiddenLibraryIds({ QStringLiteral("library-b"), QStringLiteral("library-c") });
     config.setLibraryOrderIds({ QStringLiteral("library-c"), QStringLiteral("library-b") });
     if (!config.save()) {

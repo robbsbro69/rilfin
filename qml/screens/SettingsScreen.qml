@@ -640,6 +640,39 @@ FocusScope {
                             lineHeight: Theme.bodyLineHeight
                         }
 
+                        OptionRow {
+                            objectName: "hdrToneMappingRow"
+                            label: qsTr("HDR tone mapping")
+                            prefix: "hdrToneMapping-"
+                            currentValue: root.controller.hdrToneMapping
+                            options: root.controller.hdrToneMappings
+                            onSelected: (value) => root.controller.setHdrToneMapping(value)
+                        }
+
+                        ToggleSettingRow {
+                            label: qsTr("Audio passthrough")
+                            toggleObjectName: "audioPassthroughToggle"
+                            checked: root.controller.audioPassthrough
+                            onToggled: root.controller.setAudioPassthrough(!root.controller.audioPassthrough)
+                        }
+
+                        ToggleSettingRow {
+                            label: qsTr("Exclusive audio output")
+                            toggleObjectName: "audioExclusiveToggle"
+                            checked: root.controller.audioExclusive
+                            onToggled: root.controller.setAudioExclusive(!root.controller.audioExclusive)
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: qsTr("Audio passthrough sends AC3, E-AC3, DTS and TrueHD bitstreams to your receiver over HDMI. Exclusive output takes direct control of the audio device. Both are off by default. Turn them off if you use PipeWire mixing or ordinary speakers, or if playback does not start with passthrough enabled.")
+                            color: Theme.textTertiary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: Theme.bodyLineHeight
+                        }
+
                         Row {
                             width: parent.width
                             spacing: Theme.space4

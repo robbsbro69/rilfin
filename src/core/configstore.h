@@ -21,6 +21,9 @@ class ConfigStore : public QObject
     Q_PROPERTY(bool audioPassthrough READ audioPassthrough WRITE setAudioPassthrough NOTIFY audioPassthroughChanged)
     Q_PROPERTY(bool audioExclusive READ audioExclusive WRITE setAudioExclusive NOTIFY audioExclusiveChanged)
     Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping WRITE setHdrToneMapping NOTIFY hdrToneMappingChanged)
+    Q_PROPERTY(QString subtitleSize READ subtitleSize WRITE setSubtitleSize NOTIFY subtitleStyleChanged)
+    Q_PROPERTY(QString subtitleBackground READ subtitleBackground WRITE setSubtitleBackground NOTIFY subtitleStyleChanged)
+    Q_PROPERTY(QString subtitlePosition READ subtitlePosition WRITE setSubtitlePosition NOTIFY subtitleStyleChanged)
     Q_PROPERTY(QStringList hiddenLibraryIds READ hiddenLibraryIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QStringList libraryOrderIds READ libraryOrderIds NOTIFY libraryPreferencesChanged)
     Q_PROPERTY(QVariantMap libraryIcons READ libraryIcons NOTIFY libraryPreferencesChanged)
@@ -67,6 +70,12 @@ public:
     void setAudioExclusive(bool enabled);
     QString hdrToneMapping() const;
     void setHdrToneMapping(const QString &mode);
+    QString subtitleSize() const;
+    void setSubtitleSize(const QString &size);
+    QString subtitleBackground() const;
+    void setSubtitleBackground(const QString &background);
+    QString subtitlePosition() const;
+    void setSubtitlePosition(const QString &position);
 
     QStringList hiddenLibraryIds() const;
     void setHiddenLibraryIds(const QStringList &ids);
@@ -117,6 +126,7 @@ signals:
     void audioPassthroughChanged();
     void audioExclusiveChanged();
     void hdrToneMappingChanged();
+    void subtitleStyleChanged();
     void libraryPreferencesChanged();
     void appearanceChanged();
 
@@ -139,6 +149,9 @@ private:
     bool m_audioPassthrough = false;
     bool m_audioExclusive = false;
     QString m_hdrToneMapping = QStringLiteral("auto");
+    QString m_subtitleSize = QStringLiteral("normal");
+    QString m_subtitleBackground = QStringLiteral("translucent");
+    QString m_subtitlePosition = QStringLiteral("bottom");
     QStringList m_hiddenLibraryIds;
     QStringList m_libraryOrderIds;
     QVariantMap m_libraryIcons;

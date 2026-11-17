@@ -24,6 +24,24 @@ bool isHdrRangeType(const QString &rangeType);
 QString hdrRangeLabel(const QString &rangeType);
 VideoRangeInfo detectVideoRange(const QJsonArray &mediaStreams);
 
+QString defaultSubtitleSize();
+bool isSubtitleSize(const QString &size);
+double subtitleScaleValue(const QString &size);
+QString subtitleSizeLabel(const QString &size);
+QVariantList subtitleSizeOptions();
+
+QString defaultSubtitleBackground();
+bool isSubtitleBackground(const QString &background);
+QString subtitleBackgroundValue(const QString &background);
+QString subtitleBackgroundLabel(const QString &background);
+QVariantList subtitleBackgroundOptions();
+
+QString defaultSubtitlePosition();
+bool isSubtitlePosition(const QString &position);
+int subtitlePositionValue(const QString &position);
+QString subtitlePositionLabel(const QString &position);
+QVariantList subtitlePositionOptions();
+
 QString defaultAspectMode();
 bool isAspectMode(const QString &mode);
 QString aspectOverrideValue(const QString &mode);

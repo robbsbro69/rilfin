@@ -345,6 +345,27 @@ int main(int argc, char *argv[])
     settings.setHdrToneMapping(QStringLiteral("auto"));
     ok("audio and hdr settings");
 
+    settings.setSubtitleSize(QStringLiteral("large"));
+    settings.setSubtitleBackground(QStringLiteral("solid"));
+    settings.setSubtitlePosition(QStringLiteral("raised"));
+    if (settings.subtitleSize() != QStringLiteral("large")
+        || settings.subtitleBackground() != QStringLiteral("solid")
+        || settings.subtitlePosition() != QStringLiteral("raised")) {
+        return fail("subtitle style settings", QStringLiteral("preferences not applied"));
+    }
+    {
+        ConfigStore reloaded;
+        if (reloaded.subtitleSize() != QStringLiteral("large")
+            || reloaded.subtitleBackground() != QStringLiteral("solid")
+            || reloaded.subtitlePosition() != QStringLiteral("raised")) {
+            return fail("subtitle style persist", QStringLiteral("not persisted"));
+        }
+    }
+    settings.setSubtitleSize(QStringLiteral("normal"));
+    settings.setSubtitleBackground(QStringLiteral("translucent"));
+    settings.setSubtitlePosition(QStringLiteral("bottom"));
+    ok("subtitle style settings");
+
     config.setHiddenLibraryIds({ QStringLiteral("library-b"), QStringLiteral("library-c") });
     config.setLibraryOrderIds({ QStringLiteral("library-c"), QStringLiteral("library-b") });
     if (!config.save()) {

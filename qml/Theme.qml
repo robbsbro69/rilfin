@@ -187,6 +187,7 @@ QtObject {
     readonly property int playerControlsHeight: Math.round(132 * uiScale)
     readonly property int playerSeekStep: 5
     readonly property int playerVolumeStep: 5
+    readonly property real playerSubtitleDelayStep: 0.1
     readonly property int playerHideDelay: 3200
     property real wheelScrollSpeedMultiplier: 1.0
     readonly property real wheelScrollRowsHome: 1.25

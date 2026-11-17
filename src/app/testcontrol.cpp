@@ -80,6 +80,8 @@ int keyForName(const QString &name)
         { QStringLiteral("Minus"), Qt::Key_Minus },
         { QStringLiteral("Equal"), Qt::Key_Equal },
         { QStringLiteral("Plus"), Qt::Key_Plus },
+        { QStringLiteral("Comma"), Qt::Key_Comma },
+        { QStringLiteral("Period"), Qt::Key_Period },
     };
 
     QString normalized = name.trimmed();
@@ -1036,6 +1038,8 @@ QJsonObject TestControl::stateObject() const
                      overlay->property("speedMenuOpen").toBool());
         state.insert(QStringLiteral("playerMenuAspect"),
                      overlay->property("aspectMenuOpen").toBool());
+        state.insert(QStringLiteral("playerMenuChapter"),
+                     overlay->property("chapterMenuOpen").toBool());
         state.insert(QStringLiteral("playerControlsVisible"),
                      overlay->property("controlsVisible").toBool());
         state.insert(QStringLiteral("playerHelpVisible"),
@@ -1048,6 +1052,7 @@ QJsonObject TestControl::stateObject() const
         state.insert(QStringLiteral("playerMenuQuality"), false);
         state.insert(QStringLiteral("playerMenuSpeed"), false);
         state.insert(QStringLiteral("playerMenuAspect"), false);
+        state.insert(QStringLiteral("playerMenuChapter"), false);
         state.insert(QStringLiteral("playerControlsVisible"), false);
         state.insert(QStringLiteral("playerHelpVisible"), false);
         state.insert(QStringLiteral("playerStatsVisible"), false);
@@ -1104,6 +1109,15 @@ QJsonObject TestControl::stateObject() const
         playback.insert(QStringLiteral("videoRangeType"), player->videoRangeType());
         playback.insert(QStringLiteral("videoRangeLabel"), player->videoRangeLabel());
         playback.insert(QStringLiteral("hdrActive"), player->isHdrActive());
+        playback.insert(QStringLiteral("subtitleDelay"), player->subtitleDelay());
+        playback.insert(QStringLiteral("subtitleSize"), player->subtitleSize());
+        playback.insert(QStringLiteral("subtitleBackground"), player->subtitleBackground());
+        playback.insert(QStringLiteral("subtitlePosition"), player->subtitlePosition());
+        playback.insert(QStringLiteral("subtitleStyleLabel"), player->subtitleStyleLabel());
+        playback.insert(QStringLiteral("chapters"),
+                        QJsonArray::fromVariantList(player->chapters()));
+        playback.insert(QStringLiteral("currentChapter"), player->currentChapter());
+        playback.insert(QStringLiteral("currentChapterName"), player->currentChapterName());
         playback.insert(QStringLiteral("error"), player->errorMessage());
         playback.insert(QStringLiteral("upNextVisible"), player->isUpNextVisible());
         playback.insert(QStringLiteral("skipButtonVisible"), player->isSkipButtonVisible());
@@ -1264,6 +1278,12 @@ QJsonObject TestControl::stateObject() const
                              m_backend->settings()->audioExclusive());
         settingsState.insert(QStringLiteral("hdrToneMapping"),
                              m_backend->settings()->hdrToneMapping());
+        settingsState.insert(QStringLiteral("subtitleSize"),
+                             m_backend->settings()->subtitleSize());
+        settingsState.insert(QStringLiteral("subtitleBackground"),
+                             m_backend->settings()->subtitleBackground());
+        settingsState.insert(QStringLiteral("subtitlePosition"),
+                             m_backend->settings()->subtitlePosition());
         settingsState.insert(QStringLiteral("theme"),
                              m_backend->settings()->theme());
         settingsState.insert(QStringLiteral("accentColor"),

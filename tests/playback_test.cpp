@@ -1,3 +1,4 @@
+#include "core/chapters.h"
 #include "core/playbackoptions.h"
 #include "core/playbackprofiles.h"
 
@@ -262,6 +263,63 @@ int main()
             return fail("playback speed options", QStringLiteral("expected seven speeds"));
         }
         ok("playback speed");
+    }
+
+
+    {
+        if (defaultSubtitleSize() != QStringLiteral("normal")
+            || !qFuzzyCompare(subtitleScaleValue(QStringLiteral("small")), 0.8)
+            || !qFuzzyCompare(subtitleScaleValue(QStringLiteral("large")), 1.25)
+            || subtitleSizeLabel(QStringLiteral("nope")) != QStringLiteral("Normal")
+            || subtitleSizeOptions().size() != 3) {
+            return fail("subtitle size", QStringLiteral("mapping is wrong"));
+        }
+        if (defaultSubtitleBackground() != QStringLiteral("translucent")
+            || subtitleBackgroundValue(QStringLiteral("none")) != QStringLiteral("#00000000")
+            || subtitleBackgroundValue(QStringLiteral("solid")) != QStringLiteral("#FF000000")
+            || subtitleBackgroundLabel(QStringLiteral("translucent"))
+                != QStringLiteral("Translucent")
+            || subtitleBackgroundOptions().size() != 3) {
+            return fail("subtitle background", QStringLiteral("mapping is wrong"));
+        }
+        if (defaultSubtitlePosition() != QStringLiteral("bottom")
+            || subtitlePositionValue(QStringLiteral("bottom")) != 100
+            || subtitlePositionValue(QStringLiteral("raised")) != 88
+            || subtitlePositionLabel(QStringLiteral("raised")) != QStringLiteral("Raised")
+            || subtitlePositionOptions().size() != 2) {
+            return fail("subtitle position", QStringLiteral("mapping is wrong"));
+        }
+        ok("subtitle style");
+    }
+
+    {
+        QJsonArray chapterArray;
+        QJsonObject second;
+        second.insert(QStringLiteral("StartPositionTicks"), 300000000);
+        second.insert(QStringLiteral("Name"), QStringLiteral("Second"));
+        chapterArray.append(second);
+        QJsonObject first;
+        first.insert(QStringLiteral("StartPositionTicks"), 0);
+        first.insert(QStringLiteral("Name"), QStringLiteral("First"));
+        first.insert(QStringLiteral("ImageTag"), QStringLiteral("tag"));
+        chapterArray.append(first);
+        QJsonObject item;
+        item.insert(QStringLiteral("Chapters"), chapterArray);
+
+        const QVector<VideoChapter> chapters = parseChapters(item);
+        if (chapters.size() != 2
+            || chapters.at(0).name != QStringLiteral("First")
+            || chapters.at(1).startTicks != 300000000
+            || chapters.at(1).imageTag != QString()) {
+            return fail("chapter parsing", QStringLiteral("wrong chapters"));
+        }
+        if (chapterIndexAt(chapters, 0) != 0
+            || chapterIndexAt(chapters, 299999999) != 0
+            || chapterIndexAt(chapters, 300000000) != 1
+            || chapterIndexAt(QVector<VideoChapter>{}, 5) != -1) {
+            return fail("chapter index", QStringLiteral("wrong index"));
+        }
+        ok("chapter parsing");
     }
 
     out() << "all playback profile checks passed" << Qt::endl;

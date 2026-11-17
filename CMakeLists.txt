@@ -26,6 +26,8 @@ add_library(reel_core STATIC
     src/core/apiclient.h
     src/core/authmanager.cpp
     src/core/authmanager.h
+    src/core/chapters.cpp
+    src/core/chapters.h
     src/core/configstore.cpp
     src/core/configstore.h
     src/core/detailcontroller.cpp

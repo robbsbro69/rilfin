@@ -9,6 +9,7 @@ Item {
     property bool interactive: true
     property int barHeight: Theme.playerProgressHeight
     property bool showHandle: true
+    property var markers: []
 
     signal seekRequested(real value)
 
@@ -47,6 +48,21 @@ Item {
         height: root.barHeight
         radius: Theme.radiusPill
         color: root.interactive ? Theme.progressFill : Theme.textDisabled
+    }
+
+    Repeater {
+        model: root.markers
+
+        Rectangle {
+            required property var modelData
+
+            anchors.verticalCenter: parent.verticalCenter
+            x: Math.round(root.width * Math.max(0, Math.min(1, modelData)))
+            width: Math.max(1, Theme.hairlineWidth)
+            height: root.barHeight + Theme.space2
+            color: Theme.textTertiary
+            opacity: 0.55
+        }
     }
 
     // Thin hover marker: shows where the pointer is without changing the fill.

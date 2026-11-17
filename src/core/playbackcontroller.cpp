@@ -94,6 +94,10 @@ PlaybackController::PlaybackController(ConfigStore *config, ApiClient *api, QObj
         applyHdrOptions();
         emit hdrToneMappingChanged();
     });
+    connect(m_config, &ConfigStore::subtitleStyleChanged, this, [this] {
+        applySubtitleOptions();
+        emit subtitleStyleChanged();
+    });
 
     m_progressTimer->setInterval(10000);
     connect(m_progressTimer, &QTimer::timeout, this, [this] { reportProgress(); });
@@ -425,6 +429,68 @@ QString PlaybackController::videoRangeLabel() const
 bool PlaybackController::isHdrActive() const
 {
     return m_hdrActive;
+}
+
+double PlaybackController::subtitleDelay() const
+{
+    return m_subtitleDelay;
+}
+
+QString PlaybackController::subtitleSize() const
+{
+    return m_config->subtitleSize();
+}
+
+QString PlaybackController::subtitleBackground() const
+{
+    return m_config->subtitleBackground();
+}
+
+QString PlaybackController::subtitlePosition() const
+{
+    return m_config->subtitlePosition();
+}
+
+QString PlaybackController::subtitleStyleLabel() const
+{
+    return ::subtitleSizeLabel(m_config->subtitleSize()) + QStringLiteral(" · ")
+        + ::subtitleBackgroundLabel(m_config->subtitleBackground()) + QStringLiteral(" · ")
+        + ::subtitlePositionLabel(m_config->subtitlePosition());
+}
+
+QVariantList PlaybackController::chapters() const
+{
+    QVariantList list;
+    for (int i = 0; i < m_chapters.size(); ++i) {
+        const VideoChapter &chapter = m_chapters.at(i);
+        QVariantMap map;
+        map.insert(QStringLiteral("index"), i);
+        map.insert(QStringLiteral("name"),
+                   chapter.name.isEmpty()
+                       ? QStringLiteral("Chapter %1").arg(i + 1)
+                       : chapter.name);
+        map.insert(QStringLiteral("startSeconds"),
+                   static_cast<double>(chapter.startTicks) / ticksPerSecond);
+        map.insert(QStringLiteral("startTicks"), chapter.startTicks);
+        list.append(map);
+    }
+    return list;
+}
+
+int PlaybackController::currentChapter() const
+{
+    return m_currentChapter;
+}
+
+QString PlaybackController::currentChapterName() const
+{
+    if (m_currentChapter < 0 || m_currentChapter >= m_chapters.size()) {
+        return QString();
+    }
+    const VideoChapter &chapter = m_chapters.at(m_currentChapter);
+    return chapter.name.isEmpty()
+        ? QStringLiteral("Chapter %1").arg(m_currentChapter + 1)
+        : chapter.name;
 }
 
 QVariantMap PlaybackController::trickplayInfo() const
@@ -874,6 +940,78 @@ void PlaybackController::setHdrToneMapping(const QString &mode)
     }
 }
 
+void PlaybackController::adjustSubtitleDelay(double delta)
+{
+    const double next = qBound(-30.0, m_subtitleDelay + delta, 30.0);
+    if (qFuzzyCompare(m_subtitleDelay + 1.0, next + 1.0)) {
+        return;
+    }
+    m_subtitleDelay = next;
+    if (m_video) {
+        m_video->setPropertyBlocking(QStringLiteral("sub-delay"), m_subtitleDelay);
+    }
+    emit subtitleDelayChanged();
+}
+
+void PlaybackController::resetSubtitleDelay()
+{
+    if (qFuzzyIsNull(m_subtitleDelay)) {
+        return;
+    }
+    m_subtitleDelay = 0.0;
+    if (m_video) {
+        m_video->setPropertyBlocking(QStringLiteral("sub-delay"), 0.0);
+    }
+    emit subtitleDelayChanged();
+}
+
+void PlaybackController::nextChapter()
+{
+    if (m_chapters.isEmpty()) {
+        return;
+    }
+    const qint64 ticks = secondsToTicks(m_position);
+    for (const VideoChapter &chapter : std::as_const(m_chapters)) {
+        if (chapter.startTicks > ticks + ticksPerSecond / 2) {
+            seekToSeconds(static_cast<double>(chapter.startTicks) / ticksPerSecond, true);
+            return;
+        }
+    }
+}
+
+void PlaybackController::previousChapter()
+{
+    if (m_chapters.isEmpty()) {
+        seekToSeconds(0.0, true);
+        return;
+    }
+    const qint64 ticks = secondsToTicks(m_position);
+    const int index = chapterIndexAt(m_chapters, ticks);
+    if (index >= 0) {
+        const qint64 offset = ticks - m_chapters.at(index).startTicks;
+        if (offset > 3 * ticksPerSecond || index == 0) {
+            seekToSeconds(static_cast<double>(m_chapters.at(index).startTicks)
+                              / ticksPerSecond,
+                          true);
+            return;
+        }
+        seekToSeconds(static_cast<double>(m_chapters.at(index - 1).startTicks)
+                          / ticksPerSecond,
+                      true);
+        return;
+    }
+    seekToSeconds(0.0, true);
+}
+
+void PlaybackController::seekToChapter(int index)
+{
+    if (index < 0 || index >= m_chapters.size()) {
+        return;
+    }
+    seekToSeconds(static_cast<double>(m_chapters.at(index).startTicks) / ticksPerSecond,
+                  true);
+}
+
 void PlaybackController::playNext()
 {
     if (!m_nextEpisodeId.isEmpty()) {
@@ -927,6 +1065,9 @@ void PlaybackController::resetState()
     m_playbackSpeed = 1.0;
     m_aspectMode = defaultAspectMode();
     m_videoZoom = 0.0;
+    m_subtitleDelay = 0.0;
+    m_chapters.clear();
+    m_currentChapter = -1;
     m_hwdec.clear();
     m_videoCodec.clear();
     m_audioCodec.clear();
@@ -975,6 +1116,10 @@ void PlaybackController::resetState()
     emit aspectModeChanged();
     emit videoZoomChanged();
     emit hdrChanged();
+    emit subtitleDelayChanged();
+    emit subtitleStyleChanged();
+    emit chaptersChanged();
+    emit currentChapterChanged();
     emit upNextChanged();
     emit upNextSecondsChanged();
     emit skipChanged();
@@ -996,7 +1141,7 @@ void PlaybackController::fetchItemAndPlaybackInfo(int generation)
                        "ParentPrimaryImageItemId,ParentPrimaryImageTag,ParentThumbImageTag,"
                        "ParentThumbItemId,SeriesPrimaryImageTag,SeriesId,SeriesName,SeasonId,"
                        "SeasonName,IndexNumber,ParentIndexNumber,UserData,Type,Genres,"
-                       "Trickplay"));
+                       "Trickplay,Chapters"));
 
     m_api->get(QStringLiteral("/Items/") + m_itemId, itemQuery,
                [this, generation](const ApiClient::Response &response) {
@@ -1006,6 +1151,10 @@ void PlaybackController::fetchItemAndPlaybackInfo(int generation)
                    if (response.ok()) {
                        m_itemJson = response.json.object();
                        m_item = MediaItem::fromJson(m_itemJson);
+                       m_chapters = parseChapters(m_itemJson);
+                       m_currentChapter = -1;
+                       emit chaptersChanged();
+                       emit currentChapterChanged();
                    }
                    if (--m_pendingInfo == 0) {
                        startPlayback(generation);
@@ -1237,6 +1386,7 @@ void PlaybackController::configureMpv()
     m_video->setPropertyBlocking(QStringLiteral("video-zoom"), m_videoZoom);
     applyAudioOptions();
     applyHdrOptions();
+    applySubtitleOptions();
 }
 
 void PlaybackController::applyAudioOptions()
@@ -1263,6 +1413,23 @@ void PlaybackController::applyHdrOptions()
     m_video->setPropertyBlocking(QStringLiteral("target-peak"), QStringLiteral("auto"));
     m_video->setPropertyBlocking(QStringLiteral("target-colorspace-hint"),
                                  QStringLiteral("auto"));
+}
+
+void PlaybackController::applySubtitleOptions()
+{
+    if (!m_video) {
+        return;
+    }
+    m_video->setPropertyBlocking(QStringLiteral("sub-delay"), m_subtitleDelay);
+    m_video->setPropertyBlocking(
+        QStringLiteral("sub-scale"),
+        subtitleScaleValue(m_config->subtitleSize()));
+    m_video->setPropertyBlocking(
+        QStringLiteral("sub-back-color"),
+        subtitleBackgroundValue(m_config->subtitleBackground()));
+    m_video->setPropertyBlocking(
+        QStringLiteral("sub-pos"),
+        subtitlePositionValue(m_config->subtitlePosition()));
 }
 
 void PlaybackController::loadMedia(int generation)
@@ -1586,6 +1753,8 @@ void PlaybackController::logTechnicalDetails()
                       << "method=" << (m_playMethod.isEmpty() ? "unknown" : m_playMethod)
                       << "quality=" << m_config->playbackQuality()
                       << "source-bitrate=" << m_sourceBitrate
+                      << "sub-delay=" << m_subtitleDelay
+                      << "chapters=" << m_chapters.size()
                       << "hwdec-current=" << (hwdec.isEmpty() ? "unknown" : hwdec)
                       << "video-codec=" << (video.isEmpty() ? "unknown" : video)
                       << "audio-codec=" << (audio.isEmpty() ? "unknown" : audio)
@@ -1931,6 +2100,17 @@ void PlaybackController::setPosition(double position)
     m_position = position;
     emit positionChanged();
     updateSegmentState();
+    updateCurrentChapter();
+}
+
+void PlaybackController::updateCurrentChapter()
+{
+    const int index = chapterIndexAt(m_chapters, secondsToTicks(m_position));
+    if (m_currentChapter == index) {
+        return;
+    }
+    m_currentChapter = index;
+    emit currentChapterChanged();
 }
 
 void PlaybackController::setAudioTracks(const QVariantList &tracks)

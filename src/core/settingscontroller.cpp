@@ -43,6 +43,8 @@ SettingsController::SettingsController(ConfigStore *config,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::hdrToneMappingChanged,
             this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::subtitleStyleChanged,
+            this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::appearanceChanged,
             this, &SettingsController::appearanceChanged);
     connect(m_cache, &ImageDiskCache::changed, this, &SettingsController::refreshCacheSize);
@@ -116,6 +118,36 @@ QString SettingsController::hdrToneMapping() const
 QVariantList SettingsController::hdrToneMappings() const
 {
     return hdrToneMappingOptions();
+}
+
+QString SettingsController::subtitleSize() const
+{
+    return m_config->subtitleSize();
+}
+
+QString SettingsController::subtitleBackground() const
+{
+    return m_config->subtitleBackground();
+}
+
+QString SettingsController::subtitlePosition() const
+{
+    return m_config->subtitlePosition();
+}
+
+QVariantList SettingsController::subtitleSizes() const
+{
+    return subtitleSizeOptions();
+}
+
+QVariantList SettingsController::subtitleBackgrounds() const
+{
+    return subtitleBackgroundOptions();
+}
+
+QVariantList SettingsController::subtitlePositions() const
+{
+    return subtitlePositionOptions();
 }
 
 QString SettingsController::theme() const
@@ -266,6 +298,24 @@ void SettingsController::setAudioExclusive(bool enabled)
 void SettingsController::setHdrToneMapping(const QString &mode)
 {
     m_config->setHdrToneMapping(mode);
+    savePreferences();
+}
+
+void SettingsController::setSubtitleSize(const QString &size)
+{
+    m_config->setSubtitleSize(size);
+    savePreferences();
+}
+
+void SettingsController::setSubtitleBackground(const QString &background)
+{
+    m_config->setSubtitleBackground(background);
+    savePreferences();
+}
+
+void SettingsController::setSubtitlePosition(const QString &position)
+{
+    m_config->setSubtitlePosition(position);
     savePreferences();
 }
 

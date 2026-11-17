@@ -47,10 +47,12 @@ that feels like a premium streaming app while staying light on memory.
   server, and streams otherwise
 - Resume, watched state and progress sync with every other Jellyfin client
 - Audio and subtitle pickers, including external subtitles (e.g. from Bazarr)
+- Subtitle size, background, position and live delay controls
 - Audio passthrough (AC3/E-AC3/DTS/TrueHD), exclusive audio output, and HDR
   tone mapping
 - Playback speed, aspect-ratio overrides and zoom
 - Skip intro / credits and seek-bar thumbnails (when the server provides them)
+- Chapter list, chapter markers on the seek bar, and previous/next chapter keys
 - Up Next card with autoplay for the next episode
 - Media keys and desktop media controls via MPRIS
 
@@ -166,6 +168,10 @@ Windows and macOS are not supported for now.
 | V | Cycle aspect ratio |
 | + / - | Zoom in / out |
 | 0 | Reset zoom |
+| Z / X | Subtitle delay − / + 0.1 s |
+| Shift+Z | Reset subtitle delay |
+| , / . | Previous / next chapter |
+| C | Chapter list |
 | N | Next episode |
 | Enter | Skip intro / credits (when shown) |
 | I | Playback stats |

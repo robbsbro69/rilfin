@@ -183,6 +183,23 @@ def server_items(app: ReelApp, params: dict) -> list[dict]:
         return json.loads(response.read().decode()).get("Items", [])
 
 
+def find_chapter_item(app: ReelApp, minimum: int = 2) -> tuple[str, int] | None:
+    config = server_config(app)
+    items = server_items(app, {
+        "userId": config.get("userId", ""),
+        "includeItemTypes": "Movie,Episode",
+        "recursive": "true",
+        "limit": "500",
+        "fields": "Chapters",
+        "enableImages": "false",
+    })
+    for item in items:
+        count = len(item.get("Chapters") or [])
+        if count >= minimum:
+            return item["Id"], count
+    return None
+
+
 def find_hdr_item(app: ReelApp) -> tuple[str, str] | None:
     config = server_config(app)
     items = server_items(app, {
@@ -759,12 +776,32 @@ def playback_parity_section(app: ReelApp) -> None:
         lambda s: s["settings"]["audioExclusive"] is False, 10,
         description="exclusive audio off")
 
+    app.ctl.click("subtitleSize-large")
+    app.ctl.click("subtitleBackground-solid")
+    app.ctl.click("subtitlePosition-raised")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["subtitleSize"] == "large"
+        and s["settings"]["subtitleBackground"] == "solid"
+        and s["settings"]["subtitlePosition"] == "raised", 10,
+        description="subtitle style settings")
+    check("subtitle style settings change",
+          state["settings"]["subtitleSize"] == "large"
+          and state["settings"]["subtitleBackground"] == "solid"
+          and state["settings"]["subtitlePosition"] == "raised",
+          state["settings"])
+
     config_file = app.root / "config/reel/config.json"
     persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
     check("quality setting persists", persisted.get("playbackQuality") == "480p-3",
           persisted.get("playbackQuality"))
     check("hdr tone mapping persists", persisted.get("hdrToneMapping") == "bt.2390",
           persisted.get("hdrToneMapping"))
+    check("subtitle style persists",
+          persisted.get("subtitleSize") == "large"
+          and persisted.get("subtitleBackground") == "solid"
+          and persisted.get("subtitlePosition") == "raised",
+          (persisted.get("subtitleSize"), persisted.get("subtitleBackground"),
+           persisted.get("subtitlePosition")))
     app.shot("m5-playback-settings.png")
 
     app.ctl.click("rail-home")
@@ -865,6 +902,29 @@ def playback_parity_section(app: ReelApp) -> None:
     check("0 resets zoom", abs(state["player"]["videoZoom"]) < 0.001,
           state["player"]["videoZoom"])
 
+    app.ctl.key("Z")
+    app.ctl.key("Z")
+    state = app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"] + 0.2) < 0.001,
+                             10, description="subtitle delay")
+    check("Z decreases subtitle delay", abs(state["player"]["subtitleDelay"] + 0.2) < 0.001,
+          state["player"]["subtitleDelay"])
+    app.shot("m5-player-subtitle-delay.png")
+    app.ctl.key("X")
+    state = app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"] + 0.1) < 0.001,
+                             10, description="subtitle delay up")
+    check("X increases subtitle delay", abs(state["player"]["subtitleDelay"] + 0.1) < 0.001,
+          state["player"]["subtitleDelay"])
+    app.ctl.key("Shift+Z")
+    state = app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"]) < 0.001,
+                             10, description="subtitle delay reset")
+    check("Shift+Z resets subtitle delay", abs(state["player"]["subtitleDelay"]) < 0.001,
+          state["player"]["subtitleDelay"])
+    check("subtitle style is applied in the player",
+          "Large" in state["player"]["subtitleStyleLabel"]
+          and "Solid" in state["player"]["subtitleStyleLabel"]
+          and "Raised" in state["player"]["subtitleStyleLabel"],
+          state["player"]["subtitleStyleLabel"])
+
     app.ctl.resize(960, 1056)
     time.sleep(1.5)
     state = app.ctl.state()
@@ -923,14 +983,68 @@ def playback_parity_section(app: ReelApp) -> None:
         app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
                          description="HDR player closed")
 
+    chapter = find_chapter_item(app, 3)
+    if chapter is None:
+        check("chaptered item available for verification", False)
+    else:
+        chapter_id, chapter_count = chapter
+        app.ctl.send(f"play {chapter_id}")
+        state = app.ctl.wait_for(
+            lambda s: s["player"]["active"] and not s["player"]["loading"]
+            and len(s["player"]["chapters"]) >= 3, 30, description="chapter playback")
+        chapters = state["player"]["chapters"]
+        check("chapter metadata is loaded", len(chapters) == chapter_count,
+              (chapter_count, len(chapters)))
+        app.ctl.click("chaptersButton")
+        state = app.ctl.wait_for(lambda s: s.get("playerMenuChapter") is True, 10,
+                                 description="chapter menu")
+        check("chapter menu open", state.get("playerMenuChapter"))
+        app.shot("m5-player-chapters.png")
+        target = chapters[1]["startSeconds"]
+        app.ctl.click("chapterTrackItem1")
+        state = app.ctl.wait_for(
+            lambda s: s["player"]["currentChapter"] == 1
+            and abs(s["player"]["position"] - target) < 3, 15,
+            description="chapter seek")
+        check("chapter menu seeks to a chapter",
+              state["player"]["currentChapter"] == 1
+              and abs(state["player"]["position"] - target) < 3,
+              (target, state["player"]["position"], state["player"]["currentChapter"]))
+        next_start = chapters[2]["startSeconds"]
+        app.ctl.key("Period")
+        state = app.ctl.wait_for(
+            lambda s: s["player"]["currentChapter"] == 2
+            and abs(s["player"]["position"] - next_start) < 3, 15,
+            description="next chapter")
+        check("next chapter key seeks forward",
+              state["player"]["currentChapter"] == 2
+              and abs(state["player"]["position"] - next_start) < 3,
+              (next_start, state["player"]["position"], state["player"]["currentChapter"]))
+        app.ctl.resize(960, 1056)
+        time.sleep(1.5)
+        check("chapter controls fit a narrow tile", app.ctl.state()["player"]["active"])
+        app.shot("m5-player-chapters-960.png")
+        app.ctl.resize(1920, 1080)
+        time.sleep(1.5)
+        app.ctl.key("Escape")
+        app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
+                         description="chapter player closed")
+
     app.ctl.click("rail-settings")
     app.ctl.wait_for(lambda s: s["screen"] == "settings", 10, description="settings")
     time.sleep(0.4)
     app.ctl.send("wheel 0 -1 12")
     time.sleep(0.5)
     app.ctl.click("hdrToneMapping-auto")
-    app.ctl.wait_for(lambda s: s["settings"]["hdrToneMapping"] == "auto", 10,
-                     description="hdr tone mapping reset")
+    app.ctl.click("subtitleSize-normal")
+    app.ctl.click("subtitleBackground-translucent")
+    app.ctl.click("subtitlePosition-bottom")
+    app.ctl.wait_for(
+        lambda s: s["settings"]["hdrToneMapping"] == "auto"
+        and s["settings"]["subtitleSize"] == "normal"
+        and s["settings"]["subtitleBackground"] == "translucent"
+        and s["settings"]["subtitlePosition"] == "bottom", 10,
+        description="playback appearance reset")
 
     warnings = [line for line in app.log_text().splitlines()
                 if ".qml" in line.lower()

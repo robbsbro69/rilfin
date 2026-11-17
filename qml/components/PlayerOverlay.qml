@@ -18,8 +18,10 @@ FocusScope {
     readonly property bool qualityMenuOpen: qualityMenu.opened
     readonly property bool speedMenuOpen: speedMenu.opened
     readonly property bool aspectMenuOpen: aspectMenu.opened
+    readonly property bool chapterMenuOpen: chapterMenu.opened
     readonly property bool menuOpen: audioMenuOpen || subtitleMenuOpen || qualityMenuOpen
-        || speedMenuOpen || aspectMenuOpen || helpVisible || statsVisible
+        || speedMenuOpen || aspectMenuOpen || chapterMenuOpen
+        || helpVisible || statsVisible
 
     visible: player.active
     enabled: visible
@@ -100,6 +102,7 @@ FocusScope {
         qualityMenu.close()
         speedMenu.close()
         aspectMenu.close()
+        chapterMenu.close()
     }
 
     function qualityIndex() {
@@ -176,6 +179,29 @@ FocusScope {
             })
         }
         aspectMenu.openEntries(list, current, qsTr("Aspect ratio"))
+    }
+
+    function chapterIndex() {
+        const chapters = root.player.chapters || []
+        const current = root.player.currentChapter
+        return current >= 0 && current < chapters.length ? current : 0
+    }
+
+    function openChapterMenu() {
+        const chapters = root.player.chapters || []
+        if (chapters.length === 0) {
+            return
+        }
+        closeMenus()
+        const list = []
+        for (let i = 0; i < chapters.length; ++i) {
+            list.push({
+                index: i,
+                label: chapters[i].name,
+                current: i === root.player.currentChapter
+            })
+        }
+        chapterMenu.openEntries(list, root.chapterIndex(), qsTr("Chapters"))
     }
 
     function toggleHelp() {
@@ -288,6 +314,25 @@ FocusScope {
             event.accepted = true
         } else if (event.key === Qt.Key_A) {
             player.cycleAudio()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Z
+                   && (event.modifiers & Qt.ShiftModifier)) {
+            player.resetSubtitleDelay()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Z) {
+            player.adjustSubtitleDelay(-Theme.playerSubtitleDelayStep)
+            event.accepted = true
+        } else if (event.key === Qt.Key_X) {
+            player.adjustSubtitleDelay(Theme.playerSubtitleDelayStep)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Comma) {
+            player.previousChapter()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Period) {
+            player.nextChapter()
+            event.accepted = true
+        } else if (event.key === Qt.Key_C) {
+            root.chapterMenuOpen ? chapterMenu.close() : root.openChapterMenu()
             event.accepted = true
         } else if (event.key === Qt.Key_BracketLeft) {
             player.adjustPlaybackSpeed(-1)
@@ -457,6 +502,34 @@ FocusScope {
             }
         }
 
+        Rectangle {
+            objectName: "subtitleDelayPill"
+
+            readonly property bool shown: Math.abs(root.player.subtitleDelay) > 0.001
+
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: subtitleDelayText.implicitWidth + Theme.space4 * 2
+            height: Theme.space6
+            radius: Theme.radiusPill
+            color: Theme.surfaceRaised
+            border.width: Theme.hairlineWidth
+            border.color: Theme.line
+            visible: shown
+
+            Text {
+                id: subtitleDelayText
+
+                anchors.centerIn: parent
+                text: qsTr("Subtitles %1%2 s")
+                    .arg(root.player.subtitleDelay > 0 ? "+" : "")
+                    .arg(root.player.subtitleDelay.toFixed(1))
+                color: Theme.textPrimary
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.captionSize
+            }
+        }
+
     }
 
     Item {
@@ -503,6 +576,10 @@ FocusScope {
                     width: parent.width - Theme.playerTimeWidth * 2 - Theme.space3 * 2
                     value: root.timeValue
                     maximum: Math.max(0, root.player.duration)
+                    markers: root.player.chapters.map(function(chapter) {
+                        return root.player.duration > 0
+                            ? chapter.startSeconds / root.player.duration : 0
+                    })
                     interactive: root.player.duration > 0 && root.player.errorMessage === ""
                     onSeekRequested: (value) => root.player.seekTo(value)
                 }
@@ -708,6 +785,15 @@ FocusScope {
                 }
 
                 PlayerIconButton {
+                    id: chaptersButton
+                    objectName: "chaptersButton"
+                    iconName: "list"
+                    accessibleName: qsTr("Chapters")
+                    visible: root.player.chapters.length > 0
+                    onClicked: root.chapterMenuOpen ? chapterMenu.close() : root.openChapterMenu()
+                }
+
+                PlayerIconButton {
                     objectName: "helpButton"
                     iconName: "help-circle"
                     accessibleName: qsTr("Keyboard shortcuts")
@@ -867,6 +953,16 @@ FocusScope {
         }
     }
 
+    TrackMenu {
+        id: chapterMenu
+        menuName: "chapter"
+        anchorItem: chaptersButton
+        onChosen: (index) => {
+            root.player.seekToChapter(index)
+            close()
+        }
+    }
+
     Rectangle {
         id: helpCard
 
@@ -920,6 +1016,10 @@ FocusScope {
                         { key: "V", action: qsTr("Cycle aspect ratio") },
                         { key: "+ / -", action: qsTr("Zoom in / out") },
                         { key: "0", action: qsTr("Reset zoom") },
+                        { key: "Z / X", action: qsTr("Subtitle delay − / + 0.1 s") },
+                        { key: "Shift+Z", action: qsTr("Reset subtitle delay") },
+                        { key: ", / .", action: qsTr("Previous / next chapter") },
+                        { key: "C", action: qsTr("Chapter list") },
                         { key: "N", action: qsTr("Next episode") },
                         { key: "Return", action: qsTr("Skip intro / credits") },
                         { key: "I", action: qsTr("Playback stats") },
@@ -984,6 +1084,11 @@ FocusScope {
                     + (Math.abs(root.player.videoZoom) > 0.001
                        ? " · zoom " + root.player.videoZoom.toFixed(2) : "") },
                 { label: qsTr("Audio output"), value: root.player.audioOutputMode },
+                { label: qsTr("Subtitles"), value: root.player.subtitleStyleLabel
+                    + (Math.abs(root.player.subtitleDelay) > 0.001
+                       ? " · delay " + root.player.subtitleDelay.toFixed(1) + " s" : "") },
+                { label: qsTr("Chapter"), value: root.player.currentChapterName !== ""
+                    ? root.player.currentChapterName : qsTr("None") },
                 { label: qsTr("HDR"), value: root.player.hdrActive
                     ? root.player.videoRangeLabel + " · "
                       + root.player.hdrToneMappingLabel

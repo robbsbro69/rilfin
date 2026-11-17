@@ -475,6 +475,21 @@ QString ConfigStore::hdrToneMapping() const
     return m_hdrToneMapping;
 }
 
+QString ConfigStore::subtitleSize() const
+{
+    return m_subtitleSize;
+}
+
+QString ConfigStore::subtitleBackground() const
+{
+    return m_subtitleBackground;
+}
+
+QString ConfigStore::subtitlePosition() const
+{
+    return m_subtitlePosition;
+}
+
 void ConfigStore::setHdrToneMapping(const QString &mode)
 {
     const QString normalized = isHdrToneMappingId(mode)
@@ -485,6 +500,41 @@ void ConfigStore::setHdrToneMapping(const QString &mode)
     }
     m_hdrToneMapping = normalized;
     emit hdrToneMappingChanged();
+}
+
+void ConfigStore::setSubtitleSize(const QString &size)
+{
+    const QString normalized = isSubtitleSize(size) ? size.trimmed().toLower()
+                                                    : defaultSubtitleSize();
+    if (m_subtitleSize == normalized) {
+        return;
+    }
+    m_subtitleSize = normalized;
+    emit subtitleStyleChanged();
+}
+
+void ConfigStore::setSubtitleBackground(const QString &background)
+{
+    const QString normalized = isSubtitleBackground(background)
+        ? background.trimmed().toLower()
+        : defaultSubtitleBackground();
+    if (m_subtitleBackground == normalized) {
+        return;
+    }
+    m_subtitleBackground = normalized;
+    emit subtitleStyleChanged();
+}
+
+void ConfigStore::setSubtitlePosition(const QString &position)
+{
+    const QString normalized = isSubtitlePosition(position)
+        ? position.trimmed().toLower()
+        : defaultSubtitlePosition();
+    if (m_subtitlePosition == normalized) {
+        return;
+    }
+    m_subtitlePosition = normalized;
+    emit subtitleStyleChanged();
 }
 
 QString ConfigStore::ensureDeviceId()
@@ -559,6 +609,9 @@ bool ConfigStore::save(QString *errorMessage)
     object.insert(QStringLiteral("audioPassthrough"), m_audioPassthrough);
     object.insert(QStringLiteral("audioExclusive"), m_audioExclusive);
     object.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
+    object.insert(QStringLiteral("subtitleSize"), m_subtitleSize);
+    object.insert(QStringLiteral("subtitleBackground"), m_subtitleBackground);
+    object.insert(QStringLiteral("subtitlePosition"), m_subtitlePosition);
     object.insert(QStringLiteral("hiddenLibraryIds"), QJsonArray::fromStringList(m_hiddenLibraryIds));
     object.insert(QStringLiteral("libraryOrderIds"), QJsonArray::fromStringList(m_libraryOrderIds));
     object.insert(QStringLiteral("libraryIcons"), QJsonObject::fromVariantMap(m_libraryIcons));
@@ -649,6 +702,21 @@ void ConfigStore::apply(const QJsonObject &object)
     m_hdrToneMapping = isHdrToneMappingId(toneMapping)
         ? toneMapping
         : defaultHdrToneMappingId();
+    const QString subtitleSize =
+        object.value(QStringLiteral("subtitleSize")).toString().trimmed().toLower();
+    m_subtitleSize = isSubtitleSize(subtitleSize)
+        ? subtitleSize
+        : defaultSubtitleSize();
+    const QString subtitleBackground =
+        object.value(QStringLiteral("subtitleBackground")).toString().trimmed().toLower();
+    m_subtitleBackground = isSubtitleBackground(subtitleBackground)
+        ? subtitleBackground
+        : defaultSubtitleBackground();
+    const QString subtitlePosition =
+        object.value(QStringLiteral("subtitlePosition")).toString().trimmed().toLower();
+    m_subtitlePosition = isSubtitlePosition(subtitlePosition)
+        ? subtitlePosition
+        : defaultSubtitlePosition();
     m_hiddenLibraryIds.clear();
     for (const QJsonValue &value :
          object.value(QStringLiteral("hiddenLibraryIds")).toArray()) {

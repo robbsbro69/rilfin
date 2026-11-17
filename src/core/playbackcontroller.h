@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/chapters.h"
 #include "core/mediasegments.h"
 #include "core/trickplay.h"
 #include "models/mediaitem.h"
@@ -76,6 +77,14 @@ class PlaybackController : public QObject
     Q_PROPERTY(QString videoRangeType READ videoRangeType NOTIFY hdrChanged)
     Q_PROPERTY(QString videoRangeLabel READ videoRangeLabel NOTIFY hdrChanged)
     Q_PROPERTY(bool hdrActive READ isHdrActive NOTIFY hdrChanged)
+    Q_PROPERTY(double subtitleDelay READ subtitleDelay NOTIFY subtitleDelayChanged)
+    Q_PROPERTY(QString subtitleSize READ subtitleSize NOTIFY subtitleStyleChanged)
+    Q_PROPERTY(QString subtitleBackground READ subtitleBackground NOTIFY subtitleStyleChanged)
+    Q_PROPERTY(QString subtitlePosition READ subtitlePosition NOTIFY subtitleStyleChanged)
+    Q_PROPERTY(QString subtitleStyleLabel READ subtitleStyleLabel NOTIFY subtitleStyleChanged)
+    Q_PROPERTY(QVariantList chapters READ chapters NOTIFY chaptersChanged)
+    Q_PROPERTY(int currentChapter READ currentChapter NOTIFY currentChapterChanged)
+    Q_PROPERTY(QString currentChapterName READ currentChapterName NOTIFY currentChapterChanged)
 
 public:
     explicit PlaybackController(ConfigStore *config, ApiClient *api, QObject *parent = nullptr);
@@ -138,6 +147,14 @@ public:
     QString videoRangeType() const;
     QString videoRangeLabel() const;
     bool isHdrActive() const;
+    double subtitleDelay() const;
+    QString subtitleSize() const;
+    QString subtitleBackground() const;
+    QString subtitlePosition() const;
+    QString subtitleStyleLabel() const;
+    QVariantList chapters() const;
+    int currentChapter() const;
+    QString currentChapterName() const;
 
     Q_INVOKABLE void attachVideo(QObject *item);
     Q_INVOKABLE void play(const QString &itemId, qint64 startTicks);
@@ -164,6 +181,11 @@ public:
     Q_INVOKABLE void setAudioPassthrough(bool enabled);
     Q_INVOKABLE void setAudioExclusive(bool enabled);
     Q_INVOKABLE void setHdrToneMapping(const QString &mode);
+    Q_INVOKABLE void adjustSubtitleDelay(double delta);
+    Q_INVOKABLE void resetSubtitleDelay();
+    Q_INVOKABLE void nextChapter();
+    Q_INVOKABLE void previousChapter();
+    Q_INVOKABLE void seekToChapter(int index);
     Q_INVOKABLE void playNext();
     Q_INVOKABLE void cancelUpNext();
     Q_INVOKABLE void skipSegment();
@@ -194,6 +216,10 @@ signals:
     void audioOptionsChanged();
     void hdrToneMappingChanged();
     void hdrChanged();
+    void subtitleDelayChanged();
+    void subtitleStyleChanged();
+    void chaptersChanged();
+    void currentChapterChanged();
     void finished();
 
 private:
@@ -239,6 +265,8 @@ private:
     void configureMpv();
     void applyAudioOptions();
     void applyHdrOptions();
+    void applySubtitleOptions();
+    void updateCurrentChapter();
     void loadMedia(int generation);
     void onFileLoaded();
     void onEndFile(const QString &reason);
@@ -326,9 +354,11 @@ private:
     int m_sourceBitrate = 0;
     double m_playbackSpeed = 1.0;
     double m_videoZoom = 0.0;
+    double m_subtitleDelay = 0.0;
 
     QVariantMap m_upNext;
     QVector<MediaSegment> m_segments;
+    QVector<VideoChapter> m_chapters;
     TrickplayInfo m_trickplay;
     QString m_trickplayItemId;
     QString m_trickplaySourceId;
@@ -341,6 +371,7 @@ private:
     int m_subtitleTrackIndex = -1;
     int m_upNextSeconds = 0;
     int m_activeSegment = -1;
+    int m_currentChapter = -1;
     int m_generation = 0;
     int m_pendingInfo = 0;
     int m_lastReportedAudio = -1;

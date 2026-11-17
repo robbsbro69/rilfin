@@ -641,6 +641,43 @@ FocusScope {
                         }
 
                         OptionRow {
+                            objectName: "subtitleSizeRow"
+                            label: qsTr("Subtitle size")
+                            prefix: "subtitleSize-"
+                            currentValue: root.controller.subtitleSize
+                            options: root.controller.subtitleSizes
+                            onSelected: (value) => root.controller.setSubtitleSize(value)
+                        }
+
+                        OptionRow {
+                            objectName: "subtitleBackgroundRow"
+                            label: qsTr("Subtitle background")
+                            prefix: "subtitleBackground-"
+                            currentValue: root.controller.subtitleBackground
+                            options: root.controller.subtitleBackgrounds
+                            onSelected: (value) => root.controller.setSubtitleBackground(value)
+                        }
+
+                        OptionRow {
+                            objectName: "subtitlePositionRow"
+                            label: qsTr("Subtitle position")
+                            prefix: "subtitlePosition-"
+                            currentValue: root.controller.subtitlePosition
+                            options: root.controller.subtitlePositions
+                            onSelected: (value) => root.controller.setSubtitlePosition(value)
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: qsTr("Subtitle delay is adjusted in the player with Z and X, and reset with Shift+Z.")
+                            color: Theme.textTertiary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: Theme.bodyLineHeight
+                        }
+
+                        OptionRow {
                             objectName: "hdrToneMappingRow"
                             label: qsTr("HDR tone mapping")
                             prefix: "hdrToneMapping-"

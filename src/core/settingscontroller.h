@@ -26,6 +26,12 @@ class SettingsController : public QObject
     Q_PROPERTY(bool audioExclusive READ audioExclusive NOTIFY preferencesChanged)
     Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping NOTIFY preferencesChanged)
     Q_PROPERTY(QVariantList hdrToneMappings READ hdrToneMappings CONSTANT)
+    Q_PROPERTY(QString subtitleSize READ subtitleSize NOTIFY preferencesChanged)
+    Q_PROPERTY(QString subtitleBackground READ subtitleBackground NOTIFY preferencesChanged)
+    Q_PROPERTY(QString subtitlePosition READ subtitlePosition NOTIFY preferencesChanged)
+    Q_PROPERTY(QVariantList subtitleSizes READ subtitleSizes CONSTANT)
+    Q_PROPERTY(QVariantList subtitleBackgrounds READ subtitleBackgrounds CONSTANT)
+    Q_PROPERTY(QVariantList subtitlePositions READ subtitlePositions CONSTANT)
     Q_PROPERTY(QString theme READ theme NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int interfaceScale READ interfaceScale NOTIFY appearanceChanged)
@@ -64,6 +70,12 @@ public:
     bool audioExclusive() const;
     QString hdrToneMapping() const;
     QVariantList hdrToneMappings() const;
+    QString subtitleSize() const;
+    QString subtitleBackground() const;
+    QString subtitlePosition() const;
+    QVariantList subtitleSizes() const;
+    QVariantList subtitleBackgrounds() const;
+    QVariantList subtitlePositions() const;
     QString theme() const;
     QString accentColor() const;
     int interfaceScale() const;
@@ -91,6 +103,9 @@ public:
     Q_INVOKABLE void setAudioPassthrough(bool enabled);
     Q_INVOKABLE void setAudioExclusive(bool enabled);
     Q_INVOKABLE void setHdrToneMapping(const QString &mode);
+    Q_INVOKABLE void setSubtitleSize(const QString &size);
+    Q_INVOKABLE void setSubtitleBackground(const QString &background);
+    Q_INVOKABLE void setSubtitlePosition(const QString &position);
     Q_INVOKABLE void setTheme(const QString &theme);
     Q_INVOKABLE void setAccentColor(const QString &accent);
     Q_INVOKABLE void setInterfaceScale(int scale);

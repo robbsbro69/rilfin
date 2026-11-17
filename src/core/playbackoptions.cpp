@@ -158,6 +158,162 @@ VideoRangeInfo detectVideoRange(const QJsonArray &mediaStreams)
     return info;
 }
 
+QString defaultSubtitleSize()
+{
+    return QStringLiteral("normal");
+}
+
+bool isSubtitleSize(const QString &size)
+{
+    const QString normalized = normalizedId(size);
+    return normalized == QStringLiteral("small")
+        || normalized == QStringLiteral("normal")
+        || normalized == QStringLiteral("large");
+}
+
+double subtitleScaleValue(const QString &size)
+{
+    const QString normalized = isSubtitleSize(size) ? normalizedId(size)
+                                                    : defaultSubtitleSize();
+    if (normalized == QStringLiteral("small")) {
+        return 0.8;
+    }
+    if (normalized == QStringLiteral("large")) {
+        return 1.25;
+    }
+    return 1.0;
+}
+
+QString subtitleSizeLabel(const QString &size)
+{
+    const QString normalized = isSubtitleSize(size) ? normalizedId(size)
+                                                    : defaultSubtitleSize();
+    if (normalized == QStringLiteral("small")) {
+        return QStringLiteral("Small");
+    }
+    if (normalized == QStringLiteral("large")) {
+        return QStringLiteral("Large");
+    }
+    return QStringLiteral("Normal");
+}
+
+QVariantList subtitleSizeOptions()
+{
+    QVariantList options;
+    const QStringList ids{
+        QStringLiteral("small"),
+        QStringLiteral("normal"),
+        QStringLiteral("large"),
+    };
+    for (const QString &id : ids) {
+        QVariantMap option;
+        option.insert(QStringLiteral("value"), id);
+        option.insert(QStringLiteral("label"), subtitleSizeLabel(id));
+        options.append(option);
+    }
+    return options;
+}
+
+QString defaultSubtitleBackground()
+{
+    return QStringLiteral("translucent");
+}
+
+bool isSubtitleBackground(const QString &background)
+{
+    const QString normalized = normalizedId(background);
+    return normalized == QStringLiteral("none")
+        || normalized == QStringLiteral("translucent")
+        || normalized == QStringLiteral("solid");
+}
+
+QString subtitleBackgroundValue(const QString &background)
+{
+    const QString normalized = isSubtitleBackground(background)
+        ? normalizedId(background)
+        : defaultSubtitleBackground();
+    if (normalized == QStringLiteral("none")) {
+        return QStringLiteral("#00000000");
+    }
+    if (normalized == QStringLiteral("solid")) {
+        return QStringLiteral("#FF000000");
+    }
+    return QStringLiteral("#80000000");
+}
+
+QString subtitleBackgroundLabel(const QString &background)
+{
+    const QString normalized = isSubtitleBackground(background)
+        ? normalizedId(background)
+        : defaultSubtitleBackground();
+    if (normalized == QStringLiteral("none")) {
+        return QStringLiteral("None");
+    }
+    if (normalized == QStringLiteral("solid")) {
+        return QStringLiteral("Solid");
+    }
+    return QStringLiteral("Translucent");
+}
+
+QVariantList subtitleBackgroundOptions()
+{
+    QVariantList options;
+    const QStringList ids{
+        QStringLiteral("none"),
+        QStringLiteral("translucent"),
+        QStringLiteral("solid"),
+    };
+    for (const QString &id : ids) {
+        QVariantMap option;
+        option.insert(QStringLiteral("value"), id);
+        option.insert(QStringLiteral("label"), subtitleBackgroundLabel(id));
+        options.append(option);
+    }
+    return options;
+}
+
+QString defaultSubtitlePosition()
+{
+    return QStringLiteral("bottom");
+}
+
+bool isSubtitlePosition(const QString &position)
+{
+    const QString normalized = normalizedId(position);
+    return normalized == QStringLiteral("bottom")
+        || normalized == QStringLiteral("raised");
+}
+
+int subtitlePositionValue(const QString &position)
+{
+    return isSubtitlePosition(position) && normalizedId(position) == QStringLiteral("raised")
+        ? 88
+        : 100;
+}
+
+QString subtitlePositionLabel(const QString &position)
+{
+    return isSubtitlePosition(position) && normalizedId(position) == QStringLiteral("raised")
+        ? QStringLiteral("Raised")
+        : QStringLiteral("Bottom");
+}
+
+QVariantList subtitlePositionOptions()
+{
+    QVariantList options;
+    const QStringList ids{
+        QStringLiteral("bottom"),
+        QStringLiteral("raised"),
+    };
+    for (const QString &id : ids) {
+        QVariantMap option;
+        option.insert(QStringLiteral("value"), id);
+        option.insert(QStringLiteral("label"), subtitlePositionLabel(id));
+        options.append(option);
+    }
+    return options;
+}
+
 QString defaultAspectMode()
 {
     return QStringLiteral("auto");

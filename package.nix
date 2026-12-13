@@ -14,7 +14,16 @@ stdenv.mkDerivation (finalAttrs: {
   pname = "rilfin";
   version = "0.1.0";
 
-  src = ./.;
+  src = lib.cleanSourceWith {
+    src = ./.;
+    filter = path: type:
+      !(builtins.elem (baseNameOf path) [
+        "build"
+        "result"
+        "result-bin"
+        "__pycache__"
+      ]) && lib.cleanSourceFilter path type;
+  };
 
   nativeBuildInputs = [
     cmake

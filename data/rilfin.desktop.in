@@ -2,7 +2,7 @@
 Type=Application
 Name=Rilfin
 Comment=Native Jellyfin desktop client
-Exec=rilfin
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/rilfin
 Icon=rilfin
 Terminal=false
 Categories=AudioVideo;Video;Player;

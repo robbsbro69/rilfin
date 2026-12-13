@@ -155,11 +155,16 @@ sudo dnf install qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwayland-devel \
 
 # Build, run, and optionally install for your user
 git clone https://github.com/robbsbro69/rilfin && cd rilfin
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$HOME/.local"
 cmake --build build
 ./build/rilfin
-cmake --install build --prefix ~/.local
+cmake --install build
 ```
+
+The desktop entry stores an absolute `Exec` path, so set
+`CMAKE_INSTALL_PREFIX` when configuring rather than passing `--prefix` to
+`cmake --install`.
 
 Package names can differ between releases; older Ubuntu/Debian versions may
 not ship mpvqt or a new enough Qt. Builds outside Nix are not regularly

@@ -309,7 +309,12 @@ install(TARGETS rilfin
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
-install(FILES data/rilfin.desktop
+configure_file(data/rilfin.desktop.in
+    ${CMAKE_CURRENT_BINARY_DIR}/rilfin.desktop
+    @ONLY
+)
+
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/rilfin.desktop
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
 )
 

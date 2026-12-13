@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Effects
-import Reel
+import Rilfin
 
 FocusScope {
     id: root

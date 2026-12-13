@@ -2,6 +2,10 @@
 
 #include "mediaitemmodel.h"
 
+#include <QSet>
+
+#include "mediaitemmodel.h"
+
 #include <utility>
 
 LatestRowsModel::LatestRowsModel(QObject *parent)
@@ -53,6 +57,31 @@ MediaItemModel *LatestRowsModel::addRow(const QString &libraryId, const QString 
 
     endInsertRows();
     return model;
+}
+
+void LatestRowsModel::syncLibraries(const QVector<QPair<QString, QString>> &libraries)
+{
+    QSet<QString> wanted;
+    for (const auto &library : libraries) {
+        wanted.insert(library.first);
+    }
+
+    for (int i = m_rows.size() - 1; i >= 0; --i) {
+        if (wanted.contains(m_rows.at(i).libraryId)) {
+            continue;
+        }
+        beginRemoveRows(QModelIndex(), i, i);
+        delete m_rows.at(i).model;
+        m_rows.removeAt(i);
+        endRemoveRows();
+    }
+
+    for (const auto &library : libraries) {
+        if (indexOfLibrary(library.first) >= 0) {
+            continue;
+        }
+        addRow(library.first, library.second);
+    }
 }
 
 void LatestRowsModel::clear()

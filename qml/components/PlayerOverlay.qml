@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Window
-import Reel
-import Reel.Player
+import Rilfin
+import Rilfin.Player
 
 FocusScope {
     id: root
@@ -13,15 +13,20 @@ FocusScope {
     property bool scrubbing: false
     property bool helpVisible: false
     property bool statsVisible: false
+    property bool remoteSearchActive: false
     readonly property bool audioMenuOpen: audioMenu.opened
     readonly property bool subtitleMenuOpen: subtitleMenu.opened
+    readonly property bool remoteSubtitleMenuOpen: remoteSubtitleMenu.opened
+    readonly property bool subtitleSyncMenuOpen: subtitleSyncMenu.opened
     readonly property bool qualityMenuOpen: qualityMenu.opened
+    readonly property bool audioDeviceMenuOpen: audioDeviceMenu.opened
+    readonly property bool sourceMenuOpen: sourceMenu.opened
     readonly property bool speedMenuOpen: speedMenu.opened
     readonly property bool aspectMenuOpen: aspectMenu.opened
     readonly property bool chapterMenuOpen: chapterMenu.opened
-    readonly property bool menuOpen: audioMenuOpen || subtitleMenuOpen || qualityMenuOpen
-        || speedMenuOpen || aspectMenuOpen || chapterMenuOpen
-        || helpVisible || statsVisible
+    readonly property bool menuOpen: audioMenuOpen || subtitleMenuOpen || remoteSubtitleMenuOpen
+        || subtitleSyncMenuOpen || qualityMenuOpen || audioDeviceMenuOpen || sourceMenuOpen
+        || speedMenuOpen || aspectMenuOpen || chapterMenuOpen || helpVisible || statsVisible
 
     visible: player.active
     enabled: visible
@@ -31,11 +36,11 @@ FocusScope {
     readonly property bool mini: root.Window.window
         ? root.Window.window.miniPlayer === true : false
     readonly property real timeValue: player.position
-    readonly property string positionLabel: ReelTime.formatSeconds(player.position)
-    readonly property string durationLabel: ReelTime.formatSeconds(player.duration)
+    readonly property string positionLabel: RilfinTime.formatSeconds(player.position)
+    readonly property string durationLabel: RilfinTime.formatSeconds(player.duration)
     readonly property string clockLabel: {
         if (player.timeDisplay === "remaining") {
-            return qsTr("%1 left").arg(ReelTime.formatSeconds(player.remainingSeconds))
+            return qsTr("%1 left").arg(RilfinTime.formatSeconds(player.remainingSeconds))
         }
         if (player.timeDisplay === "total") {
             return root.durationLabel
@@ -110,7 +115,11 @@ FocusScope {
     function closeMenus() {
         audioMenu.close()
         subtitleMenu.close()
+        remoteSubtitleMenu.close()
+        subtitleSyncMenu.close()
         qualityMenu.close()
+        audioDeviceMenu.close()
+        sourceMenu.close()
         speedMenu.close()
         aspectMenu.close()
         chapterMenu.close()
@@ -141,6 +150,46 @@ FocusScope {
             })
         }
         qualityMenu.openEntries(list, root.qualityIndex(), qsTr("Playback quality"))
+    }
+
+    function openAudioDeviceMenu() {
+        const devices = root.player.audioDevices || []
+        if (devices.length === 0) {
+            return
+        }
+        closeMenus()
+        const list = []
+        let current = 0
+        for (let i = 0; i < devices.length; ++i) {
+            const selected = devices[i].name === root.player.audioDevice
+            if (selected) {
+                current = i
+            }
+            list.push({
+                index: i,
+                label: devices[i].description || devices[i].name,
+                current: selected
+            })
+        }
+        audioDeviceMenu.openEntries(list, current, qsTr("Audio output"))
+    }
+
+    function openSourceMenu() {
+        const options = root.player.sourceOptions || []
+        if (options.length < 2) {
+            return
+        }
+        closeMenus()
+        const list = []
+        for (let i = 0; i < options.length; ++i) {
+            list.push({
+                index: options[i].index,
+                label: options[i].label,
+                current: options[i].current
+            })
+        }
+        const current = root.player.sourceIndex
+        sourceMenu.openEntries(list, current >= 0 ? current : 0, qsTr("Version"))
     }
 
     function speedIndex() {
@@ -250,8 +299,95 @@ FocusScope {
 
     function openSubtitleMenu() {
         closeMenus()
-        subtitleMenu.openWith(root.player.subtitleTracks,
-                              root.player.subtitleTrackIndex, true, qsTr("Subtitles"))
+        const tracks = root.player.subtitleTracks || []
+        const list = [{ index: -1, label: qsTr("Off"),
+                        current: root.player.subtitleTrackIndex < 0 }]
+        let selected = 0
+        for (let i = 0; i < tracks.length; ++i) {
+            const current = i === root.player.subtitleTrackIndex
+            if (current) {
+                selected = list.length
+            }
+            list.push({
+                index: i,
+                label: root.trackLabel(tracks[i], true),
+                current: current
+            })
+        }
+        list.push({ index: -3, label: qsTr("Sync subtitles…"),
+                    current: false })
+        list.push({ index: -2, label: qsTr("Search online subtitles…"),
+                    current: false })
+        subtitleMenu.openEntries(list, selected, qsTr("Subtitles"))
+    }
+
+    function remoteSubtitleHeading() {
+        return qsTr("%1 subtitles").arg(root.player.remoteSubtitleLanguageLabel
+                                        || qsTr("English"))
+    }
+
+    function syncHeading() {
+        const base = qsTr("Sync · offset %1 · speed %2")
+            .arg(root.player.subtitleDelayLabel)
+            .arg(root.player.subtitleSpeedLabel)
+        if (root.player.subtitleTrackIndex < 0) {
+            return base + qsTr(" · no soft subtitle selected")
+        }
+        return base
+    }
+
+    function openSubtitleSyncMenu(selectedIndex) {
+        closeMenus()
+        const list = [
+            { index: 0, label: qsTr("Offset earlier 10 s"), current: false },
+            { index: 1, label: qsTr("Offset earlier 1 s"), current: false },
+            { index: 2, label: qsTr("Offset earlier 0.1 s"), current: false },
+            { index: 3, label: qsTr("Reset offset"), current: false },
+            { index: 4, label: qsTr("Offset later 0.1 s"), current: false },
+            { index: 5, label: qsTr("Offset later 1 s"), current: false },
+            { index: 6, label: qsTr("Offset later 10 s"), current: false },
+            { index: 7, label: qsTr("Drift speed −1%"), current: false },
+            { index: 8, label: qsTr("Reset drift speed"), current: false },
+            { index: 9, label: qsTr("Drift speed +1%"), current: false }
+        ]
+        const current = selectedIndex >= 0 && selectedIndex < list.length
+            ? selectedIndex : 3
+        subtitleSyncMenu.openEntries(list, current, syncHeading())
+    }
+
+    function applySubtitleSyncAction(index) {
+        const delay = root.player.subtitleDelay
+        if (index === 0) {
+            root.player.setSubtitleDelay(delay - 10)
+        } else if (index === 1) {
+            root.player.setSubtitleDelay(delay - 1)
+        } else if (index === 2) {
+            root.player.setSubtitleDelay(delay - 0.1)
+        } else if (index === 3) {
+            root.player.resetSubtitleDelay()
+        } else if (index === 4) {
+            root.player.setSubtitleDelay(delay + 0.1)
+        } else if (index === 5) {
+            root.player.setSubtitleDelay(delay + 1)
+        } else if (index === 6) {
+            root.player.setSubtitleDelay(delay + 10)
+        } else if (index === 7) {
+            root.player.adjustSubtitleSpeed(-0.01)
+        } else if (index === 8) {
+            root.player.resetSubtitleSpeed()
+        } else if (index === 9) {
+            root.player.adjustSubtitleSpeed(0.01)
+        }
+        subtitleSyncMenu.openEntries(subtitleSyncMenu.entries, index, syncHeading())
+    }
+
+    function searchRemoteSubtitles() {
+        closeMenus()
+        remoteSearchActive = true
+        remoteSubtitleMenu.openEntries(
+            [{ index: -1, label: qsTr("Searching…"), current: false }],
+            0, remoteSubtitleHeading())
+        root.player.searchRemoteSubtitles("")
     }
 
     function showControls() {
@@ -533,7 +669,9 @@ FocusScope {
         Rectangle {
             objectName: "subtitleDelayPill"
 
-            readonly property bool shown: Math.abs(root.player.subtitleDelay) > 0.001
+            readonly property bool offsetShown: Math.abs(root.player.subtitleDelay) > 0.001
+            readonly property bool speedShown: Math.abs(root.player.subtitleSpeed - 1.0) > 0.0005
+            readonly property bool shown: offsetShown || speedShown
 
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -549,9 +687,16 @@ FocusScope {
                 id: subtitleDelayText
 
                 anchors.centerIn: parent
-                text: qsTr("Subtitles %1%2 s")
-                    .arg(root.player.subtitleDelay > 0 ? "+" : "")
-                    .arg(root.player.subtitleDelay.toFixed(1))
+                text: {
+                    const parts = []
+                    if (parent.offsetShown) {
+                        parts.push(qsTr("Subtitles %1").arg(root.player.subtitleDelayLabel))
+                    }
+                    if (parent.speedShown) {
+                        parts.push(qsTr("speed %1").arg(root.player.subtitleSpeedLabel))
+                    }
+                    return parts.join(" · ")
+                }
                 color: Theme.textPrimary
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.captionSize
@@ -621,22 +766,16 @@ FocusScope {
                 }
 
                 Text {
-                    objectName: "playerTimeLabel"
+                    objectName: "playerDurationLabel"
                     anchors.verticalCenter: parent.verticalCenter
                     width: Theme.playerTimeWidthWide
-                    text: root.clockLabel
-                    color: Theme.textSecondary
+                    text: root.durationLabel
+                    color: Theme.textPrimary
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.captionSize
+                    font.weight: Theme.weightMedium
                     horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
-
-                    MouseArea {
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.player.cycleTimeDisplay()
-                    }
                 }
             }
 
@@ -653,6 +792,8 @@ FocusScope {
                 }
 
                 Item {
+                    objectName: "playerPlayButton"
+
                     width: Theme.playerButtonSize
                     height: Theme.playerButtonSize
 
@@ -810,6 +951,18 @@ FocusScope {
                 }
 
                 PlayerTrackButton {
+                    id: audioDeviceButton
+                    objectName: "audioDeviceButton"
+                    visible: !root.mini && !root.compact
+                        && (root.player.audioDevices || []).length > 1
+                    compact: root.compact
+                    iconName: "speaker-high"
+                    label: root.player.audioDeviceLabel
+                    onClicked: root.audioDeviceMenuOpen
+                        ? audioDeviceMenu.close() : root.openAudioDeviceMenu()
+                }
+
+                PlayerTrackButton {
                     id: subtitleButton
                     objectName: "subtitleButton"
                     visible: !root.mini
@@ -838,6 +991,16 @@ FocusScope {
                     iconName: "monitor-play"
                     label: root.player.qualityLabel
                     onClicked: root.qualityMenuOpen ? qualityMenu.close() : root.openQualityMenu()
+                }
+
+                PlayerTrackButton {
+                    id: sourceButton
+                    objectName: "sourceButton"
+                    visible: !root.mini && root.player.hasMultipleSources
+                    compact: root.compact
+                    iconName: "film-strip"
+                    label: root.player.sourceLabel
+                    onClicked: root.sourceMenuOpen ? sourceMenu.close() : root.openSourceMenu()
                 }
 
                 PlayerTrackButton {
@@ -870,6 +1033,26 @@ FocusScope {
                 }
 
                 PlayerIconButton {
+                    objectName: "repeatButton"
+                    iconName: root.player.repeatMode === "one" ? "repeat-once" : "repeat"
+                    iconColor: root.player.repeatMode === "off"
+                        ? Theme.textSecondary : Theme.accent
+                    accessibleName: root.player.repeatModeLabel
+                    visible: !root.mini && !root.compact && root.player.queueActive
+                    onClicked: root.player.cycleRepeatMode()
+                }
+
+                PlayerIconButton {
+                    objectName: "shuffleButton"
+                    iconName: "shuffle"
+                    iconColor: root.player.shuffleEnabled
+                        ? Theme.accent : Theme.textSecondary
+                    accessibleName: qsTr("Shuffle")
+                    visible: !root.mini && !root.compact && root.player.queueActive
+                    onClicked: root.player.toggleShuffle()
+                }
+
+                PlayerIconButton {
                     objectName: "miniButton"
                     iconName: root.mini ? "corners-out" : "corners-in"
                     accessibleName: qsTr("Mini player")
@@ -883,6 +1066,27 @@ FocusScope {
                     visible: !root.mini
                     onClicked: root.toggleHelp()
                 }
+
+                Text {
+                    objectName: "playerTimeLabel"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.playerTimeWidthWide
+                    text: root.clockLabel
+                    color: Theme.textSecondary
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.captionSize
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignLeft
+                    elide: Text.ElideRight
+                    visible: !root.mini && !root.compact
+
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.player.cycleTimeDisplay()
+                    }
+                }
             }
         }
     }
@@ -892,6 +1096,7 @@ FocusScope {
 
         property string iconName: "play"
         property string accessibleName: ""
+        property color iconColor: Theme.textPrimary
         signal clicked()
 
         width: Theme.playerButtonSize
@@ -911,7 +1116,7 @@ FocusScope {
             anchors.centerIn: parent
             name: iconButton.iconName
             size: Theme.playerIconSize
-            color: Theme.textPrimary
+            color: iconButton.iconColor
         }
 
         MouseArea {
@@ -998,7 +1203,61 @@ FocusScope {
         menuName: "subtitle"
         anchorItem: subtitleButton
         onChosen: (index) => {
-            root.player.selectSubtitle(index)
+            close()
+            if (index === -2) {
+                root.searchRemoteSubtitles()
+            } else if (index === -3) {
+                root.openSubtitleSyncMenu(3)
+            } else {
+                root.player.selectSubtitle(index)
+            }
+        }
+    }
+
+    TrackMenu {
+        id: subtitleSyncMenu
+        objectName: "subtitleSyncMenu"
+        menuName: "subtitleSync"
+        anchorItem: subtitleButton
+        closeOnChoose: false
+        onChosen: (index) => {
+            root.applySubtitleSyncAction(index)
+        }
+    }
+
+    TrackMenu {
+        id: remoteSubtitleMenu
+        objectName: "remoteSubtitleMenu"
+        menuName: "remoteSubtitle"
+        anchorItem: subtitleButton
+        onOpenedChanged: {
+            if (!opened) {
+                root.remoteSearchActive = false
+            }
+        }
+        onChosen: (index) => {
+            if (index === -2) {
+                root.searchRemoteSubtitles()
+                return
+            }
+            const results = root.player.remoteSubtitles || []
+            if (index >= 0 && index < results.length) {
+                root.player.downloadRemoteSubtitle(results[index].id)
+            }
+            close()
+        }
+    }
+
+    TrackMenu {
+        id: audioDeviceMenu
+        objectName: "audioDeviceMenu"
+        menuName: "audioDevice"
+        anchorItem: audioDeviceButton
+        onChosen: (index) => {
+            const devices = root.player.audioDevices || []
+            if (index >= 0 && index < devices.length) {
+                root.player.setAudioDevice(devices[index].name)
+            }
             close()
         }
     }
@@ -1013,6 +1272,17 @@ FocusScope {
             if (index >= 0 && index < options.length) {
                 root.player.setPlaybackQuality(options[index].value)
             }
+            close()
+        }
+    }
+
+    TrackMenu {
+        id: sourceMenu
+        objectName: "sourceMenu"
+        menuName: "source"
+        anchorItem: sourceButton
+        onChosen: (index) => {
+            root.player.selectSource(index)
             close()
         }
     }
@@ -1111,8 +1381,8 @@ FocusScope {
                         { key: "V", action: qsTr("Cycle aspect ratio") },
                         { key: "+ / -", action: qsTr("Zoom in / out") },
                         { key: "0", action: qsTr("Reset zoom") },
-                        { key: "Z / X", action: qsTr("Subtitle delay − / + 0.1 s") },
-                        { key: "Shift+Z", action: qsTr("Reset subtitle delay") },
+                        { key: "Z / X", action: qsTr("Subtitles earlier / later 0.1 s") },
+                        { key: "Shift+Z", action: qsTr("Reset subtitle offset") },
                         { key: ", / .", action: qsTr("Previous / next chapter") },
                         { key: "C", action: qsTr("Chapter list") },
                         { key: "N", action: qsTr("Next episode") },
@@ -1317,7 +1587,7 @@ FocusScope {
                 wrapMode: Text.WordWrap
             }
 
-            ReelButton {
+            RilfinButton {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Theme.heroButtonWidth
                 visible: root.player.errorMessage !== ""
@@ -1391,7 +1661,7 @@ FocusScope {
                     : Theme.seekPreviewTimeHeight
                 verticalAlignment: Text.AlignVCenter
                 horizontalAlignment: Text.AlignHCenter
-                text: ReelTime.formatSeconds(progressBar.previewSeconds)
+                text: RilfinTime.formatSeconds(progressBar.previewSeconds)
                 color: Theme.textPrimary
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.captionSize
@@ -1400,7 +1670,7 @@ FocusScope {
         }
     }
 
-    ReelButton {
+    RilfinButton {
         id: skipSegmentButton
         objectName: "skipSegmentButton"
         anchors.right: parent.right
@@ -1417,6 +1687,7 @@ FocusScope {
 
     Rectangle {
         id: upNextCard
+        objectName: "upNextCard"
 
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -1520,16 +1791,20 @@ FocusScope {
                 width: parent.width
                 spacing: Theme.space2
 
-                ReelButton {
+                RilfinButton {
+                    objectName: "upNextPlayButton"
+
                     width: (parent.width - Theme.space2) / 2
                     text: qsTr("Play now")
                     onClicked: root.player.playNext()
                 }
 
-                ReelButton {
+                RilfinButton {
+                    objectName: "upNextDismissButton"
+
                     width: (parent.width - Theme.space2) / 2
-                    text: qsTr("Cancel")
-                    onClicked: root.player.cancelUpNext()
+                    text: qsTr("Dismiss")
+                    onClicked: root.player.dismissUpNext()
                 }
             }
         }
@@ -1544,6 +1819,7 @@ FocusScope {
         property string menuName: "track"
         property var entries: []
         property int currentIndex: 0
+        property bool closeOnChoose: true
 
         signal chosen(int index)
 
@@ -1806,10 +2082,45 @@ FocusScope {
                     onClicked: {
                         menu.currentIndex = row.index
                         menu.chosen(row.modelData.index)
-                        menu.close()
+                        if (menu.closeOnChoose) {
+                            menu.close()
+                        }
                     }
                 }
             }
+        }
+    }
+
+    Connections {
+        target: root.player
+
+        function onRemoteSubtitlesChanged() {
+            if (!root.remoteSearchActive) {
+                return
+            }
+            const results = root.player.remoteSubtitles || []
+            const error = root.player.remoteSubtitlesError || ""
+            const language = root.player.remoteSubtitleLanguageLabel
+                || qsTr("English")
+            const list = []
+            if (root.player.remoteSubtitlesLoading) {
+                list.push({ index: -1, label: qsTr("Searching…"), current: false })
+            } else if (error !== "") {
+                list.push({ index: -1, label: error, current: false })
+                list.push({ index: -2, label: qsTr("Try again"), current: false })
+            } else if (results.length === 0) {
+                list.push({ index: -1,
+                            label: qsTr("No %1 subtitles found for this episode")
+                                       .arg(language),
+                            current: false })
+                list.push({ index: -2, label: qsTr("Try again"), current: false })
+            } else {
+                for (let i = 0; i < results.length; ++i) {
+                    list.push({ index: i, label: results[i].label, current: false })
+                }
+                list.push({ index: -2, label: qsTr("Search again"), current: false })
+            }
+            remoteSubtitleMenu.openEntries(list, 0, qsTr("%1 subtitles").arg(language))
         }
     }
 

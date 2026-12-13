@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Effects
-import Reel
+import Rilfin
 
 FocusScope {
     id: root
@@ -15,6 +15,7 @@ FocusScope {
     property int seasonIndex: 0
     property int episodeIndex: 0
     property int similarIndex: 0
+    property int collectionIndex: 0
     property bool overviewExpanded: false
     property bool fileInfoOpen: false
     property string loadedItemId: ""
@@ -22,6 +23,11 @@ FocusScope {
     property bool resumeDialogOpen: false
     property string pendingItemId: ""
     property real pendingStartTicks: 0
+    property bool addToPlaylistOpen: false
+    property bool addToPlaylistNewMode: false
+    property int addToPlaylistIndex: 0
+    property string newPlaylistName: ""
+    property string statusText: ""
 
     signal backRequested()
     signal playRequested(string itemId, real startTicks)
@@ -34,7 +40,20 @@ FocusScope {
     readonly property bool hasCast: hasItem && item.cast !== undefined && item.cast.length > 0
     readonly property bool hasTrailer: hasItem && item.hasTrailer === true
     readonly property bool isSeries: hasItem && item.isSeries === true
-    readonly property int actionCount: 3 + (hasTrailer ? 1 : 0) + 1
+    readonly property bool canAddToPlaylist: hasItem
+        && item.type !== "Playlist" && item.type !== "BoxSet"
+    readonly property int playlistActionIndex: 5 + (hasTrailer ? 1 : 0)
+    readonly property int actionCount: 5 + (hasTrailer ? 1 : 0)
+        + (canAddToPlaylist ? 1 : 0) + 1
+    readonly property var addToPlaylistOptions: {
+        const options = []
+        const playlists = app.playlists.playlistOptions || []
+        for (let i = 0; i < playlists.length; ++i) {
+            options.push(playlists[i])
+        }
+        options.push({ id: "", name: qsTr("New playlist…"), count: 0 })
+        return options
+    }
     readonly property int heroHeight: Math.min(height * Theme.detailHeroHeightRatio,
                                                 Theme.detailHeroMaxHeight)
     readonly property int backdropWidth: Math.min(
@@ -54,6 +73,9 @@ FocusScope {
         : ""
     readonly property var sectionList: {
         const list = [0]
+        if (root.controller.hasCollectionItems) {
+            list.push(5)
+        }
         if (root.hasCast) {
             list.push(1)
         }
@@ -102,8 +124,21 @@ FocusScope {
         if (index === 2) {
             return "favorite"
         }
-        if (hasTrailer && index === 3) {
-            return "trailer"
+        if (index === 3) {
+            return "like"
+        }
+        if (index === 4) {
+            return "dislike"
+        }
+        let next = 5
+        if (hasTrailer) {
+            if (index === next) {
+                return "trailer"
+            }
+            next += 1
+        }
+        if (canAddToPlaylist && index === next) {
+            return "playlist"
         }
         return "info"
     }
@@ -116,15 +151,67 @@ FocusScope {
             controller.toggleWatched()
         } else if (action === "favorite") {
             controller.toggleFavorite()
+        } else if (action === "like") {
+            controller.setRatingState(controller.ratingState === "like" ? "none" : "like")
+        } else if (action === "dislike") {
+            controller.setRatingState(controller.ratingState === "dislike" ? "none" : "dislike")
         } else if (action === "trailer") {
             const trailers = item.trailers || []
             if (trailers.length > 0) {
                 trailerRequested(trailers[0].url,
                                  (item.title || "") + " — Trailer")
             }
+        } else if (action === "playlist") {
+            openAddToPlaylist()
         } else {
             fileInfoOpen = true
         }
+    }
+
+    function openAddToPlaylist() {
+        addToPlaylistNewMode = false
+        addToPlaylistIndex = 0
+        newPlaylistName = ""
+        app.playlists.refresh()
+        addToPlaylistOpen = true
+        forceActiveFocus()
+    }
+
+    function closeAddToPlaylist() {
+        addToPlaylistOpen = false
+        statusText = ""
+        forceActiveFocus()
+    }
+
+    function confirmAddToPlaylist() {
+        const options = addToPlaylistOptions
+        if (addToPlaylistIndex < 0 || addToPlaylistIndex >= options.length) {
+            return
+        }
+        const option = options[addToPlaylistIndex]
+        if (option.id === "") {
+            addToPlaylistNewMode = true
+            newPlaylistName = ""
+            Qt.callLater(function() {
+                if (playlistNameField) {
+                    playlistNameField.forceActiveFocus()
+                }
+            })
+            return
+        }
+        app.playlists.addItemToPlaylist(option.id, root.item.id)
+        statusText = qsTr("Added to %1").arg(option.name)
+        closeAddToPlaylist()
+    }
+
+    function confirmCreatePlaylist() {
+        const name = newPlaylistName.trim()
+        if (name.length === 0) {
+            return
+        }
+        app.playlists.createPlaylistWithItem(name, root.item.id)
+        statusText = qsTr("Created \"%1\"").arg(name)
+        closeAddToPlaylist()
     }
 
     function reveal(target, margin) {
@@ -157,6 +244,8 @@ FocusScope {
             reveal(row, Theme.detailScrollMargin)
         } else if (focusSection === 4) {
             reveal(similarBlock, Theme.detailScrollMargin)
+        } else if (focusSection === 5) {
+            reveal(collectionBlock, Theme.detailScrollMargin)
         }
     }
 
@@ -208,6 +297,9 @@ FocusScope {
         } else if (focusSection === 4) {
             similarIndex = Math.max(0, similarIndex - 1)
             similarList.positionViewAtIndex(similarIndex, ListView.Contain)
+        } else if (focusSection === 5) {
+            collectionIndex = Math.max(0, collectionIndex - 1)
+            collectionList.positionViewAtIndex(collectionIndex, ListView.Contain)
         }
     }
 
@@ -228,6 +320,10 @@ FocusScope {
         } else if (focusSection === 4) {
             similarIndex = Math.min(controller.similar.count - 1, similarIndex + 1)
             similarList.positionViewAtIndex(similarIndex, ListView.Contain)
+        } else if (focusSection === 5) {
+            collectionIndex = Math.min(controller.collectionItems.count - 1,
+                                       collectionIndex + 1)
+            collectionList.positionViewAtIndex(collectionIndex, ListView.Contain)
         }
     }
 
@@ -257,6 +353,11 @@ FocusScope {
             if (itemId !== "") {
                 itemActivated(itemId)
             }
+        } else if (focusSection === 5) {
+            const itemId = controller.collectionItems.itemIdAt(collectionIndex)
+            if (itemId !== "") {
+                itemActivated(itemId)
+            }
         }
     }
 
@@ -269,6 +370,7 @@ FocusScope {
     function resetView() {
         focusSection = 0
         actionIndex = 0
+        collectionIndex = 0
         castIndex = 0
         seasonIndex = 0
         episodeIndex = 0
@@ -322,6 +424,11 @@ FocusScope {
             event.accepted = true
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             root.activateCurrent()
+            event.accepted = true
+        } else if (event.key === Qt.Key_R
+                   && (event.modifiers & (Qt.ControlModifier | Qt.AltModifier
+                                          | Qt.ShiftModifier | Qt.MetaModifier)) === 0) {
+            root.controller.refresh()
             event.accepted = true
         }
     }
@@ -671,13 +778,45 @@ FocusScope {
                         }
 
                         RoundIconButton {
+                            objectName: "detailLikeButton"
+                            iconName: "thumbs-up"
+                            label: root.controller.ratingState === "like"
+                                ? qsTr("Remove like") : qsTr("Like")
+                            active: root.controller.ratingState === "like"
+                            focused: root.focusSection === 0 && root.actionIndex === 3
+                            onClicked: root.controller.setRatingState(
+                                root.controller.ratingState === "like" ? "none" : "like")
+                        }
+
+                        RoundIconButton {
+                            objectName: "detailDislikeButton"
+                            iconName: "thumbs-down"
+                            label: root.controller.ratingState === "dislike"
+                                ? qsTr("Remove dislike") : qsTr("Dislike")
+                            active: root.controller.ratingState === "dislike"
+                            focused: root.focusSection === 0 && root.actionIndex === 4
+                            onClicked: root.controller.setRatingState(
+                                root.controller.ratingState === "dislike" ? "none" : "dislike")
+                        }
+
+                        RoundIconButton {
                             objectName: "detailTrailerButton"
                             visible: root.hasTrailer
                             iconName: "film-reel"
                             label: qsTr("Play trailer")
                             focused: root.focusSection === 0
-                                && root.actionIndex === (root.hasTrailer ? 3 : -1)
+                                && root.actionIndex === (root.hasTrailer ? 5 : -1)
                             onClicked: root.activateAction(3)
+                        }
+
+                        RoundIconButton {
+                            objectName: "detailPlaylistButton"
+                            visible: root.canAddToPlaylist
+                            iconName: "playlist"
+                            label: qsTr("Add to playlist")
+                            focused: root.focusSection === 0
+                                && root.actionIndex === root.playlistActionIndex
+                            onClicked: root.openAddToPlaylist()
                         }
 
                         RoundIconButton {
@@ -703,6 +842,64 @@ FocusScope {
                 width: root.pageWidth
                 x: Theme.pageMargin
                 spacing: Theme.space7
+
+                Column {
+                    id: collectionBlock
+
+                    width: parent.width
+                    spacing: Theme.space4
+                    visible: root.controller.hasCollectionItems
+
+                    SectionHeader {
+                        text: qsTr("In this collection")
+                    }
+
+                    ListView {
+                        id: collectionList
+
+                        readonly property int edgePadding: Math.ceil(
+                            Theme.posterWidth * (Theme.posterHoverScale - 1) / 2
+                            + Theme.focusRingOffset + Theme.focusRingWidth)
+                        readonly property int textAreaHeight: Theme.showTitlesUnderPosters
+                            ? (Theme.space3 + Theme.space5 + Theme.space4) : 0
+
+                        width: parent.width
+                        height: Theme.posterHeight + textAreaHeight + edgePadding * 2
+                        orientation: ListView.Horizontal
+                        spacing: Theme.posterGap
+                        clip: false
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: root.controller.collectionItems
+                        currentIndex: root.collectionIndex
+
+                        delegate: MediaTile {
+                            objectName: "collectionItem" + index
+                            y: collectionList.edgePadding
+                            z: root.focusSection === 5 && root.collectionIndex === index ? 1 : 0
+                            width: Theme.posterWidth
+                            tileWidth: Theme.posterWidth
+                            tileHeight: Theme.posterHeight
+                            title: model.title
+                            subtitle: model.subtitle
+                            imageSource: !root.suspended && model.imageTag
+                                ? app.images.build(model.imageItemId, model.imageType, 0,
+                                                   model.imageTag, Theme.posterWidth,
+                                                   Theme.posterHeight, 80)
+                                : ""
+                            progress: model.progress
+                            showProgress: model.showProgress
+                            focused: root.focusSection === 5
+                                && root.collectionIndex === index
+
+                            onClicked: {
+                                root.collectionIndex = index
+                                root.focusSection = 5
+                                root.forceActiveFocus()
+                                root.itemActivated(model.itemId)
+                            }
+                        }
+                    }
+                }
 
                 Column {
                     id: castBlock
@@ -1179,6 +1376,7 @@ FocusScope {
                                 required property string overview
                                 required property string imageItemId
                                 required property string imageTag
+                                required property string imageType
                                 required property real progress
                                 required property bool showProgress
                                 required property bool played
@@ -1197,7 +1395,7 @@ FocusScope {
                                     overview: episodeWrapper.overview
                                     imageSource: !root.suspended && episodeWrapper.imageTag
                                         ? app.images.build(episodeWrapper.imageItemId,
-                                                           "Primary", 0,
+                                                           episodeWrapper.imageType, 0,
                                                            episodeWrapper.imageTag,
                                                            Theme.episodeThumbWidth,
                                                            Theme.episodeThumbHeight, 80)
@@ -1260,7 +1458,7 @@ FocusScope {
                             title: model.title
                             subtitle: model.subtitle
                             imageSource: !root.suspended && model.imageTag
-                                ? app.images.build(model.imageItemId, "Primary", 0,
+                                ? app.images.build(model.imageItemId, model.imageType, 0,
                                                    model.imageTag, Theme.posterWidth,
                                                    Theme.posterHeight, 80)
                                 : ""
@@ -1413,11 +1611,253 @@ FocusScope {
 
     }
 
+    FocusScope {
+        id: addToPlaylistDialog
+
+        objectName: "addToPlaylistDialog"
+
+        anchors.fill: parent
+        visible: root.addToPlaylistOpen
+        enabled: visible
+
+        function activateOption() {
+            root.confirmAddToPlaylist()
+        }
+
+        onVisibleChanged: {
+            if (visible) {
+                forceActiveFocus()
+            }
+        }
+
+        Keys.onEscapePressed: {
+            if (root.addToPlaylistNewMode) {
+                root.addToPlaylistNewMode = false
+            } else {
+                root.closeAddToPlaylist()
+            }
+        }
+        Keys.onUpPressed: {
+            if (!root.addToPlaylistNewMode) {
+                root.addToPlaylistIndex = Math.max(0, root.addToPlaylistIndex - 1)
+            }
+        }
+        Keys.onDownPressed: {
+            if (!root.addToPlaylistNewMode) {
+                root.addToPlaylistIndex = Math.min(root.addToPlaylistOptions.length - 1,
+                                                   root.addToPlaylistIndex + 1)
+            }
+        }
+        Keys.onReturnPressed: {
+            if (!root.addToPlaylistNewMode) {
+                activateOption()
+            }
+        }
+        Keys.onEnterPressed: {
+            if (!root.addToPlaylistNewMode) {
+                activateOption()
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.scrim
+            opacity: Theme.opacityMuted
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.closeAddToPlaylist()
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - Theme.space7 * 2, Theme.formMaxWidth)
+            height: addContent.implicitHeight + Theme.space6 * 2
+            radius: Theme.radiusLarge
+            color: Theme.surfaceRaised
+            border.width: Theme.hairlineWidth
+            border.color: Theme.line
+
+            Column {
+                id: addContent
+
+                anchors.centerIn: parent
+                width: parent.width - Theme.space6 * 2
+                spacing: Theme.space3
+
+                Text {
+                    width: parent.width
+                    text: root.addToPlaylistNewMode
+                        ? qsTr("New playlist")
+                        : qsTr("Add to playlist")
+                    color: Theme.textPrimary
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.headingSize
+                    font.weight: Theme.weightSemiBold
+                }
+
+                Repeater {
+                    model: root.addToPlaylistOptions
+
+                    Rectangle {
+                        id: optionRow
+
+                        required property int index
+                        required property var modelData
+
+                        readonly property bool focused: !root.addToPlaylistNewMode
+                            && root.addToPlaylistIndex === index
+                        readonly property bool isNew: modelData.id === ""
+
+                        objectName: "addToPlaylistOption" + index
+                        width: addContent.width
+                        height: Theme.controlHeight
+                        radius: Theme.radiusMedium
+                        visible: !root.addToPlaylistNewMode
+                        color: focused ? Theme.surfaceHover
+                            : optionMouse.containsMouse ? Theme.surface
+                            : Theme.transparent
+                        border.width: focused ? Theme.focusRingWidth : 0
+                        border.color: Theme.focus
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.space3
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.name
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodySize
+                            font.weight: optionRow.isNew
+                                ? Theme.weightMedium : Theme.weightRegular
+                        }
+
+                        Text {
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.space3
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: !optionRow.isNew && modelData.count > 0
+                            text: modelData.count === 1
+                                ? qsTr("1 item")
+                                : qsTr("%1 items").arg(modelData.count)
+                            color: Theme.textTertiary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                        }
+
+                        MouseArea {
+                            id: optionMouse
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.addToPlaylistIndex = optionRow.index
+                                root.confirmAddToPlaylist()
+                            }
+                        }
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: Theme.space3
+                    visible: root.addToPlaylistNewMode
+
+                    RilfinTextField {
+                        id: playlistNameField
+
+                        objectName: "newPlaylistNameField"
+                        width: parent.width
+                        placeholderText: qsTr("Playlist name")
+                        accessibleName: qsTr("Playlist name")
+                        onAccepted: root.confirmCreatePlaylist()
+                        onEscapePressed: root.addToPlaylistNewMode = false
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.space3
+
+                        RilfinButton {
+                            objectName: "createPlaylistFromDetailButton"
+                            width: (parent.width - Theme.space3) / 2
+                            text: qsTr("Create")
+                            onClicked: root.confirmCreatePlaylist()
+                        }
+
+                        RilfinButton {
+                            objectName: "cancelCreatePlaylistButton"
+                            width: (parent.width - Theme.space3) / 2
+                            text: qsTr("Cancel")
+                            onClicked: root.addToPlaylistNewMode = false
+                        }
+                    }
+                }
+
+                RilfinButton {
+                    objectName: "closeAddToPlaylistButton"
+                    width: parent.width
+                    text: qsTr("Cancel")
+                    visible: !root.addToPlaylistNewMode
+                    onClicked: root.closeAddToPlaylist()
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        id: statusToast
+
+        objectName: "detailStatusToast"
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.space6
+        width: statusLabel.implicitWidth + Theme.space5 * 2
+        height: Theme.controlHeight
+        radius: Theme.radiusPill
+        color: Theme.surfaceRaised
+        border.width: Theme.hairlineWidth
+        border.color: Theme.line
+        visible: root.statusText !== ""
+        z: 10
+
+        Text {
+            id: statusLabel
+
+            anchors.centerIn: parent
+            text: root.statusText
+            color: Theme.textPrimary
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelSize
+            font.weight: Theme.weightMedium
+        }
+
+        Timer {
+            interval: 2500
+            running: statusToast.visible
+            repeat: false
+            onTriggered: root.statusText = ""
+        }
+    }
+
+    Connections {
+        target: app.playlists
+
+        function onOperationFinished(ok, message) {
+            if (!ok && message !== "") {
+                root.statusText = message
+            }
+        }
+    }
+
     ResumeDialog {
         anchors.fill: parent
         opened: root.resumeDialogOpen
         message: qsTr("Resume from %1, or start from the beginning?").arg(
-                     ReelTime.formatTicks(root.pendingStartTicks))
+                     RilfinTime.formatTicks(root.pendingStartTicks))
         resumeText: qsTr("Resume")
         startOverText: qsTr("Start over")
         onResumeClicked: {

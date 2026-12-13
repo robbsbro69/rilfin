@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 FocusScope {
     id: root
@@ -448,7 +448,7 @@ FocusScope {
                             onSelected: (val) => root.controller.setScrollSpeed(val)
                         }
 
-                        ReelButton {
+                        RilfinButton {
                             objectName: "resetAppearanceButton"
                             width: Theme.space7 * 4 + Theme.space4
                             text: qsTr("Reset appearance")
@@ -507,7 +507,7 @@ FocusScope {
                             width: parent.width
                             height: logoutButton.height
 
-                            ReelButton {
+                            RilfinButton {
                                 id: logoutButton
                                 objectName: "logoutButton"
 
@@ -567,7 +567,7 @@ FocusScope {
                                     font.weight: Theme.weightMedium
                                 }
 
-                                ReelTextField {
+                                RilfinTextField {
                                     id: audioField
                                     objectName: "preferredAudioField"
                                     accessibleName: qsTr("Preferred audio language")
@@ -596,13 +596,13 @@ FocusScope {
                                     font.weight: Theme.weightMedium
                                 }
 
-                                ReelTextField {
+                                RilfinTextField {
                                     id: subtitleField
                                     objectName: "preferredSubtitleField"
                                     accessibleName: qsTr("Preferred subtitle language")
 
                                     width: parent.width
-                                    placeholderText: qsTr("Subtitles off")
+                                    placeholderText: qsTr("eng (empty = off)")
                                     inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                                     onAccepted: root.saveSubtitleLanguage()
                                     onHasActiveFocusChanged: {
@@ -633,6 +633,23 @@ FocusScope {
                         Text {
                             width: parent.width
                             text: qsTr("Auto plays the original file when the server and player support it and transcodes only when needed. Direct play only never transcodes; incompatible files will not play.")
+                            color: Theme.textTertiary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: Theme.bodyLineHeight
+                        }
+
+                        ToggleSettingRow {
+                            label: qsTr("Auto-skip intro and credits")
+                            toggleObjectName: "autoSkipSegmentsToggle"
+                            checked: root.controller.autoSkipSegments
+                            onToggled: root.controller.setAutoSkipSegments(!root.controller.autoSkipSegments)
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: qsTr("Automatically seeks past intros and advances when credits begin. Requires a media-segment provider such as Intro Skipper on the Jellyfin server.")
                             color: Theme.textTertiary
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.captionSize
@@ -913,7 +930,7 @@ FocusScope {
                             elide: Text.ElideMiddle
                         }
 
-                        ReelButton {
+                        RilfinButton {
                             objectName: "clearCacheButton"
                             width: Theme.space7 * 4
                             text: qsTr("Clear cache")

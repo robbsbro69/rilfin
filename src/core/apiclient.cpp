@@ -149,17 +149,17 @@ QByteArray ApiClient::makeAuthorizationHeader(const QString &deviceId,
                                               const QString &token,
                                               const QString &version)
 {
-    QString host = qEnvironmentVariable("REEL_TEST_DEVICE_NAME").trimmed();
+    QString host = qEnvironmentVariable("RILFIN_TEST_DEVICE_NAME").trimmed();
     if (host.isEmpty()) {
         host = QSysInfo::machineHostName().isEmpty()
-            ? QStringLiteral("Reel Desktop")
+            ? QStringLiteral("Rilfin Desktop")
             : QSysInfo::machineHostName();
     }
     const QString resolvedVersion = version.isEmpty() ? QStringLiteral("0.1.0") : version;
-    const QString resolvedDeviceId = deviceId.isEmpty() ? QStringLiteral("reel") : deviceId;
+    const QString resolvedDeviceId = deviceId.isEmpty() ? QStringLiteral("rilfin") : deviceId;
 
     QString header = QStringLiteral(
-        "MediaBrowser Client=\"Reel\", Device=\"%1\", DeviceId=\"%2\", Version=\"%3\"")
+        "MediaBrowser Client=\"Rilfin\", Device=\"%1\", DeviceId=\"%2\", Version=\"%3\"")
         .arg(escapeHeaderValue(host), escapeHeaderValue(resolvedDeviceId),
              escapeHeaderValue(resolvedVersion));
     if (!token.isEmpty()) {

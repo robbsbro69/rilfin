@@ -1,9 +1,13 @@
 #include "core/chapters.h"
+#include "core/playlistqueue.h"
 #include "core/playbackoptions.h"
 #include "core/playbackprofiles.h"
+#include "core/playbacksources.h"
+#include "core/remotesubtitles.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 #include <QTextStream>
 
 namespace {
@@ -68,7 +72,7 @@ int main()
     {
         const QJsonObject profile =
             buildDeviceProfile(QStringLiteral("auto"), false);
-        if (profile.value(QStringLiteral("Name")).toString() != QStringLiteral("Reel")) {
+        if (profile.value(QStringLiteral("Name")).toString() != QStringLiteral("Rilfin")) {
             return fail("device profile", QStringLiteral("missing name"));
         }
         if (!profile.value(QStringLiteral("DirectPlayProfiles")).isArray()
@@ -293,6 +297,102 @@ int main()
     }
 
     {
+        if (!qFuzzyCompare(clampSubtitleDelay(-1000.0), -300.0)
+            || !qFuzzyCompare(clampSubtitleDelay(1000.0), 300.0)
+            || !qFuzzyCompare(clampSubtitleDelay(12.345), 12.345)
+            || !qFuzzyCompare(steppedSubtitleDelay(29.9, 0.1), 30.0)
+            || !qFuzzyCompare(steppedSubtitleDelay(0.04, 0.1), 0.1)
+            || subtitleDelayLabel(1.24) != QStringLiteral("+1.2 s")
+            || subtitleDelayLabel(-0.1) != QStringLiteral("-0.1 s")
+            || subtitleDelayLabel(0.0) != QStringLiteral("0.0 s")) {
+            return fail("subtitle delay", QStringLiteral("clamping or labels are wrong"));
+        }
+        if (!qFuzzyCompare(defaultSubtitleSpeed(), 1.0)
+            || !qFuzzyCompare(clampSubtitleSpeed(0.1), 0.5)
+            || !qFuzzyCompare(clampSubtitleSpeed(3.0), 2.0)
+            || !qFuzzyCompare(steppedSubtitleSpeed(1.0, 1), 1.01)
+            || !qFuzzyCompare(steppedSubtitleSpeed(1.0, -1), 0.99)
+            || subtitleSpeedLabel(1.01) != QStringLiteral("1.01×")) {
+            return fail("subtitle speed", QStringLiteral("clamping or labels are wrong"));
+        }
+        ok("subtitle timing");
+    }
+
+    {
+        if (!languageMatchesTrack(QStringLiteral("en"), QStringLiteral("CR_English"),
+                                  QStringLiteral("eng"))
+            || !languageMatchesTrack(QStringLiteral("ja"), QString(),
+                                     QStringLiteral("jpn"))
+            || !languageMatchesTrack(QStringLiteral(""), QStringLiteral("English"),
+                                     QStringLiteral("eng"))
+            || languageMatchesTrack(QStringLiteral("fr"), QStringLiteral("CR_French"),
+                                    QStringLiteral("eng"))
+            || languageMatchesTrack(QString(), QString(), QString())) {
+            return fail("subtitle language match", QStringLiteral("aliases do not match"));
+        }
+        if (normalizeSubtitleLanguage(QStringLiteral("en")) != QStringLiteral("eng")
+            || normalizeSubtitleLanguage(QStringLiteral("ENG"))
+                != QStringLiteral("eng")
+            || normalizeSubtitleLanguage(QStringLiteral(" English "))
+                != QStringLiteral("eng")
+            || normalizeSubtitleLanguage(QStringLiteral("ja"))
+                != QStringLiteral("jpn")
+            || normalizeSubtitleLanguage(QStringLiteral("fra"))
+                != QStringLiteral("fre")
+            || normalizeSubtitleLanguage(QStringLiteral("tam"))
+                != QStringLiteral("tam")
+            || normalizeSubtitleLanguage(QStringLiteral("pt-BR"))
+                != QStringLiteral("por")
+            || !normalizeSubtitleLanguage(QStringLiteral("klingon")).isEmpty()
+            || subtitleLanguageLabel(QStringLiteral("eng")) != QStringLiteral("English")) {
+            return fail("subtitle language", QStringLiteral("normalization is wrong"));
+        }
+
+        QJsonObject low;
+        low.insert(QStringLiteral("Id"), QStringLiteral("low"));
+        low.insert(QStringLiteral("ProviderName"), QStringLiteral("Open Subtitles"));
+        low.insert(QStringLiteral("Name"), QStringLiteral("Black.Clover.S02E08.srt"));
+        low.insert(QStringLiteral("Format"), QStringLiteral("srt"));
+        low.insert(QStringLiteral("ThreeLetterISOLanguageName"), QStringLiteral("eng"));
+        low.insert(QStringLiteral("CommunityRating"), 4.0);
+        low.insert(QStringLiteral("DownloadCount"), 10);
+
+        QJsonObject exact;
+        exact.insert(QStringLiteral("Id"), QStringLiteral("exact"));
+        exact.insert(QStringLiteral("ProviderName"), QStringLiteral("Open Subtitles"));
+        exact.insert(QStringLiteral("Name"), QStringLiteral("Black.Clover.S02E08.OhNo"));
+        exact.insert(QStringLiteral("Format"), QStringLiteral("srt"));
+        exact.insert(QStringLiteral("ThreeLetterISOLanguageName"), QStringLiteral("en"));
+        exact.insert(QStringLiteral("FrameRate"), 23.976);
+        exact.insert(QStringLiteral("IsHashMatch"), true);
+        exact.insert(QStringLiteral("CommunityRating"), 1.0);
+        exact.insert(QStringLiteral("DownloadCount"), 2);
+
+        QJsonArray items;
+        items.append(low);
+        items.append(exact);
+        const QVariantList parsed = parseRemoteSubtitles(items);
+        if (parsed.size() != 2) {
+            return fail("remote subtitle parse", QStringLiteral("wrong result count"));
+        }
+        const QVariantMap first = parsed.at(0).toMap();
+        const QVariantMap second = parsed.at(1).toMap();
+        if (first.value(QStringLiteral("id")).toString() != QStringLiteral("exact")
+            || !first.value(QStringLiteral("hashMatch")).toBool()
+            || first.value(QStringLiteral("language")).toString() != QStringLiteral("eng")
+            || first.value(QStringLiteral("languageLabel")).toString()
+                != QStringLiteral("English")
+            || !first.value(QStringLiteral("label")).toString().contains(
+                QStringLiteral("hash match"))
+            || !first.value(QStringLiteral("label")).toString().contains(
+                QStringLiteral("23.98 fps"))
+            || second.value(QStringLiteral("id")).toString() != QStringLiteral("low")) {
+            return fail("remote subtitle parse", QStringLiteral("sorting or labels are wrong"));
+        }
+        ok("remote subtitle parse");
+    }
+
+    {
         QJsonArray chapterArray;
         QJsonObject second;
         second.insert(QStringLiteral("StartPositionTicks"), 300000000);
@@ -337,6 +437,128 @@ int main()
             return fail("time display", QStringLiteral("mapping is wrong"));
         }
         ok("time display");
+    }
+
+
+    {
+        MediaSourceInfo source;
+        source.id = QStringLiteral("source-a");
+        source.name = QStringLiteral("1080p");
+        source.container = QStringLiteral("mkv");
+        source.width = 1920;
+        source.height = 1080;
+        source.bitrate = 8000000;
+        const QString label = mediaSourceLabel(source, 0);
+        if (!label.contains(QStringLiteral("1080p"))
+            || !label.contains(QStringLiteral("1920×1080"))
+            || !label.contains(QStringLiteral("MKV"))
+            || !label.contains(QStringLiteral("8.0 Mbps"))) {
+            return fail("media source label", label);
+        }
+
+        const MediaSourceInfo empty;
+        if (mediaSourceLabel(empty, 1) != QStringLiteral("Source 2")) {
+            return fail("media source fallback", mediaSourceLabel(empty, 1));
+        }
+
+        const QVector<MediaSourceInfo> sources{ source, empty };
+        if (mediaSourceIndexForId(sources, QStringLiteral("source-a")) != 0
+            || mediaSourceIndexForId(sources, QStringLiteral("missing")) != -1
+            || mediaSourceIndexForId(sources, QString()) != -1) {
+            return fail("media source selection", QStringLiteral("index lookup is wrong"));
+        }
+        ok("media source labels and selection");
+    }
+
+    {
+        if (upNextLeadSeconds() != 20
+            || shouldPromptUpNext(1000.0, 1010.0, false)
+            || !shouldPromptUpNext(1000.0, 1010.0, true)
+            || !shouldPromptUpNext(1000.0, 1020.0, true)
+            || shouldPromptUpNext(990.0, 1020.0, true)
+            || shouldPromptUpNext(5.0, 0.0, true)
+            || shouldPromptUpNext(-1.0, 20.0, true)) {
+            return fail("up next prompt", QStringLiteral("threshold is wrong"));
+        }
+        ok("up next prompt threshold");
+    }
+
+    {
+        PlaylistQueue queue;
+        if (queue.isActive() || queue.hasNext() || queue.hasPrevious()) {
+            return fail("playlist queue empty", QStringLiteral("empty queue is active"));
+        }
+        queue.setItems({ QStringLiteral("a"), QString(), QStringLiteral("b"),
+                         QStringLiteral("c") }, 0);
+        if (queue.size() != 3 || queue.index() != 0
+            || queue.current() != QStringLiteral("a")
+            || !queue.hasNext() || queue.hasPrevious()
+            || queue.peekNext() != QStringLiteral("b")) {
+            return fail("playlist queue start", QStringLiteral("wrong start state"));
+        }
+        if (queue.takeNext() != QStringLiteral("b") || queue.index() != 1
+            || queue.current() != QStringLiteral("b")) {
+            return fail("playlist queue next", QStringLiteral("next did not advance"));
+        }
+        if (queue.takePrevious() != QStringLiteral("a") || queue.index() != 0) {
+            return fail("playlist queue previous", QStringLiteral("previous did not retreat"));
+        }
+        queue.setItems({ QStringLiteral("a"), QStringLiteral("b") }, 9);
+        if (queue.index() != 1 || queue.hasNext()
+            || queue.takeNext() != QString() || queue.takePrevious() != QStringLiteral("a")) {
+            return fail("playlist queue clamp", QStringLiteral("index was not clamped"));
+        }
+        queue.clear();
+        if (queue.isActive() || queue.size() != 0) {
+            return fail("playlist queue clear", QStringLiteral("clear failed"));
+        }
+        ok("playlist queue");
+    }
+
+    {
+        PlaylistQueue queue;
+        queue.setItems({ QStringLiteral("a"), QStringLiteral("b") }, 0);
+        queue.setRepeatMode(PlaylistQueue::RepeatMode::One);
+        if (!queue.hasNext(true) || queue.peekNext(true) != QStringLiteral("a")
+            || queue.takeNext(true) != QStringLiteral("a")
+            || queue.current() != QStringLiteral("a")
+            || queue.takeNext() != QStringLiteral("b")) {
+            return fail("queue repeat one", QStringLiteral("repeat one is wrong"));
+        }
+        queue.setRepeatMode(PlaylistQueue::RepeatMode::All);
+        if (!queue.hasNext() || queue.takeNext() != QStringLiteral("a")) {
+            return fail("queue repeat all", QStringLiteral("repeat all did not wrap"));
+        }
+        queue.setRepeatMode(PlaylistQueue::RepeatMode::Off);
+        if (!queue.hasNext() || queue.takeNext() != QStringLiteral("b")
+            || queue.hasNext()) {
+            return fail("queue repeat off", QStringLiteral("repeat off did not stop at the end"));
+        }
+        ok("queue repeat modes");
+    }
+
+    {
+        PlaylistQueue queue;
+        queue.setItems({ QStringLiteral("a"), QStringLiteral("b"),
+                         QStringLiteral("c"), QStringLiteral("d") }, 1);
+        queue.setShuffle(true, 1234);
+        if (queue.size() != 4 || queue.current() != QStringLiteral("b")) {
+            return fail("queue shuffle start", QStringLiteral("current item changed"));
+        }
+        QSet<QString> seen;
+        seen.insert(queue.current());
+        while (queue.hasNext()) {
+            seen.insert(queue.takeNext());
+        }
+        if (seen.size() != 4) {
+            return fail("queue shuffle order", QStringLiteral("items were duplicated or lost"));
+        }
+        const QString current = queue.current();
+        queue.setShuffle(false);
+        if (queue.current() != current) {
+            return fail("queue shuffle restore", QStringLiteral("current item changed"));
+        }
+        ok("queue shuffle");
     }
 
     out() << "all playback profile checks passed" << Qt::endl;

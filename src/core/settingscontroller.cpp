@@ -37,6 +37,8 @@ SettingsController::SettingsController(ConfigStore *config,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::directPlayOnlyChanged,
             this, &SettingsController::preferencesChanged);
+    connect(m_config, &ConfigStore::autoSkipSegmentsChanged,
+            this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::audioPassthroughChanged,
             this, &SettingsController::preferencesChanged);
     connect(m_config, &ConfigStore::audioExclusiveChanged,
@@ -64,7 +66,7 @@ QString SettingsController::serverUrl() const
 
 QString SettingsController::appVersion() const
 {
-    return QStringLiteral(REEL_VERSION);
+    return QStringLiteral(RILFIN_VERSION);
 }
 
 QString SettingsController::preferredAudioLanguage() const
@@ -100,6 +102,11 @@ bool SettingsController::directPlayOnly() const
 QVariantList SettingsController::playbackQualities() const
 {
     return playbackQualityOptions();
+}
+
+bool SettingsController::autoSkipSegments() const
+{
+    return m_config->autoSkipSegments();
 }
 
 bool SettingsController::audioPassthrough() const
@@ -292,6 +299,12 @@ void SettingsController::setPlaybackQuality(const QString &quality)
 void SettingsController::setDirectPlayOnly(bool directPlayOnly)
 {
     m_config->setDirectPlayOnly(directPlayOnly);
+    savePreferences();
+}
+
+void SettingsController::setAutoSkipSegments(bool enabled)
+{
+    m_config->setAutoSkipSegments(enabled);
     savePreferences();
 }
 

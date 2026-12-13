@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import Reel
+import Rilfin
 
 Item {
     id: root
@@ -189,7 +189,7 @@ Item {
             height: Theme.space2
         }
 
-        ReelButton {
+        RilfinButton {
             objectName: "heroPlayButton"
             width: Theme.heroButtonWidth
             text: root.heroResume ? qsTr("Resume") : qsTr("Play")

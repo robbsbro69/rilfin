@@ -21,6 +21,7 @@ class SettingsController : public QObject
     Q_PROPERTY(bool showInMediaControls READ showInMediaControls NOTIFY preferencesChanged)
     Q_PROPERTY(QString playbackQuality READ playbackQuality NOTIFY preferencesChanged)
     Q_PROPERTY(bool directPlayOnly READ directPlayOnly NOTIFY preferencesChanged)
+    Q_PROPERTY(bool autoSkipSegments READ autoSkipSegments NOTIFY preferencesChanged)
     Q_PROPERTY(QVariantList playbackQualities READ playbackQualities CONSTANT)
     Q_PROPERTY(bool audioPassthrough READ audioPassthrough NOTIFY preferencesChanged)
     Q_PROPERTY(bool audioExclusive READ audioExclusive NOTIFY preferencesChanged)
@@ -67,6 +68,7 @@ public:
     bool showInMediaControls() const;
     QString playbackQuality() const;
     bool directPlayOnly() const;
+    bool autoSkipSegments() const;
     QVariantList playbackQualities() const;
     bool audioPassthrough() const;
     bool audioExclusive() const;
@@ -104,6 +106,7 @@ public:
     Q_INVOKABLE void setShowInMediaControls(bool show);
     Q_INVOKABLE void setPlaybackQuality(const QString &quality);
     Q_INVOKABLE void setDirectPlayOnly(bool directPlayOnly);
+    Q_INVOKABLE void setAutoSkipSegments(bool enabled);
     Q_INVOKABLE void setAudioPassthrough(bool enabled);
     Q_INVOKABLE void setAudioExclusive(bool enabled);
     Q_INVOKABLE void setHdrToneMapping(const QString &mode);

@@ -2,6 +2,37 @@
 
 #include <QStringList>
 
+namespace {
+
+struct PosterImage
+{
+    QString type;
+    QString itemId;
+    QString tag;
+};
+
+// Mirrors Jellyfin's own card image choice: the item's poster/primary image
+// first, then the inherited one, with backdrops and thumbs as fallbacks (see
+// MediaItem::fromJson). The image type must travel with the id and tag because
+// a tag only matches its own image type.
+PosterImage posterImageFor(const MediaItem &item, MediaItemModel::Presentation presentation)
+{
+    if (presentation == MediaItemModel::Presentation::PlaylistList) {
+        return {};
+    }
+    if ((presentation == MediaItemModel::Presentation::Latest
+         || presentation == MediaItemModel::Presentation::Playlist)
+        && !item.posterTag.isEmpty()) {
+        return { item.posterImageType, item.posterItemId, item.posterTag };
+    }
+    if (!item.primaryTag.isEmpty()) {
+        return { item.primaryImageType, item.primaryItemId, item.primaryTag };
+    }
+    return { item.posterImageType, item.posterItemId, item.posterTag };
+}
+
+} // namespace
+
 MediaItemModel::MediaItemModel(Presentation presentation, QObject *parent)
     : QAbstractListModel(parent)
     , m_presentation(presentation)
@@ -23,6 +54,8 @@ QVariant MediaItemModel::data(const QModelIndex &index, int role) const
     switch (role) {
     case ItemIdRole:
         return item.id;
+    case PlaylistItemIdRole:
+        return item.playlistItemId;
     case TitleRole:
         if (m_presentation == Presentation::Episode) {
             return item.name;
@@ -36,6 +69,23 @@ QVariant MediaItemModel::data(const QModelIndex &index, int role) const
         }
         return item.name;
     case SubtitleRole: {
+        if (m_presentation == Presentation::PlaylistList) {
+            return item.childCount == 1
+                ? tr("1 item")
+                : tr("%1 items").arg(item.childCount);
+        }
+        if (m_presentation == Presentation::Playlist && item.isEpisode()) {
+            QStringList parts;
+            const QString episode = item.seasonEpisodeLabel();
+            if (!episode.isEmpty()) {
+                parts.append(episode);
+            }
+            const QString runtime = item.runtimeLabel();
+            if (!runtime.isEmpty()) {
+                parts.append(runtime);
+            }
+            return parts.join(QStringLiteral(" · "));
+        }
         if (m_presentation == Presentation::Episode) {
             QStringList parts;
             const QString episode = item.seasonEpisodeLabel();
@@ -89,21 +139,13 @@ QVariant MediaItemModel::data(const QModelIndex &index, int role) const
     case YearRole:
         return item.yearLabel();
     case ImageItemIdRole:
-        if (m_presentation == Presentation::Latest && !item.posterTag.isEmpty()) {
-            return item.posterItemId;
-        }
-        if (!item.primaryTag.isEmpty()) {
-            return item.primaryItemId;
-        }
-        return item.posterItemId;
+        return posterImageFor(item, m_presentation).itemId;
     case ImageTagRole:
-        if (m_presentation == Presentation::Latest && !item.posterTag.isEmpty()) {
-            return item.posterTag;
-        }
-        if (!item.primaryTag.isEmpty()) {
-            return item.primaryTag;
-        }
-        return item.posterTag;
+        return posterImageFor(item, m_presentation).tag;
+    case ImageTypeRole: {
+        const QString type = posterImageFor(item, m_presentation).type;
+        return type.isEmpty() ? QStringLiteral("Primary") : type;
+    }
     case ProgressRole:
         return (m_presentation == Presentation::ContinueWatching
                 || m_presentation == Presentation::Episode)
@@ -134,11 +176,13 @@ QHash<int, QByteArray> MediaItemModel::roleNames() const
 {
     return {
         { ItemIdRole, "itemId" },
+        { PlaylistItemIdRole, "playlistItemId" },
         { TitleRole, "title" },
         { SubtitleRole, "subtitle" },
         { YearRole, "year" },
         { ImageItemIdRole, "imageItemId" },
         { ImageTagRole, "imageTag" },
+        { ImageTypeRole, "imageType" },
         { ProgressRole, "progress" },
         { ShowProgressRole, "showProgress" },
         { IsEpisodeRole, "isEpisode" },
@@ -205,6 +249,19 @@ QString MediaItemModel::itemIdAt(int row) const
         return QString();
     }
     return m_items.at(row).id;
+}
+
+int MediaItemModel::indexOfItemId(const QString &itemId) const
+{
+    if (itemId.isEmpty()) {
+        return -1;
+    }
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (m_items.at(i).id == itemId) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 qint64 MediaItemModel::positionTicksAt(int row) const

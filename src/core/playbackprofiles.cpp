@@ -175,7 +175,7 @@ QJsonObject buildDeviceProfile(const QString &qualityId, bool directPlayOnly)
     const PlaybackQualityPreset quality = playbackQualityPreset(qualityId);
 
     QJsonObject profile;
-    profile.insert(QStringLiteral("Name"), QStringLiteral("Reel"));
+    profile.insert(QStringLiteral("Name"), QStringLiteral("Rilfin"));
     profile.insert(QStringLiteral("MaxStreamingBitrate"),
                    quality.maxBitrate > 0 ? quality.maxBitrate : autoMaxBitrate);
     profile.insert(QStringLiteral("MaxStaticBitrate"),

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Reel
+Name=Rilfin
 Comment=Native Jellyfin desktop client
-Exec=reel
-Icon=reel
+Exec=rilfin
+Icon=rilfin
 Terminal=false
 Categories=AudioVideo;Video;Player;
-StartupWMClass=reel
+StartupWMClass=rilfin

@@ -12,6 +12,8 @@ MpvItem::MpvItem(QQuickItem *parent)
     observeProperty(QStringLiteral("pause"), MPV_FORMAT_FLAG);
     observeProperty(QStringLiteral("volume"), MPV_FORMAT_INT64);
     observeProperty(QStringLiteral("mute"), MPV_FORMAT_FLAG);
+    observeProperty(QStringLiteral("audio-device-list"), MPV_FORMAT_NODE);
+    observeProperty(QStringLiteral("audio-device"), MPV_FORMAT_STRING);
     observeProperty(QStringLiteral("track-list"), MPV_FORMAT_NODE);
     observeProperty(QStringLiteral("eof-reached"), MPV_FORMAT_FLAG);
     observeProperty(QStringLiteral("hwdec-current"), MPV_FORMAT_STRING);
@@ -66,6 +68,24 @@ void MpvItem::setVolume(int volume)
 bool MpvItem::muted() const
 {
     return m_muted;
+}
+
+QVariantList MpvItem::audioDevices() const
+{
+    return m_audioDevices;
+}
+
+QString MpvItem::audioDevice() const
+{
+    return m_audioDevice;
+}
+
+void MpvItem::setAudioDevice(const QString &device)
+{
+    if (m_audioDevice == device) {
+        return;
+    }
+    setPropertyBlocking(QStringLiteral("audio-device"), device);
 }
 
 void MpvItem::setMuted(bool muted)
@@ -133,9 +153,12 @@ void MpvItem::load(const QString &url)
 
 void MpvItem::addSubtitle(const QString &url,
                           const QString &title,
-                          const QString &language)
+                          const QString &language,
+                          bool select)
 {
-    commandBlocking(QVariantList{ QStringLiteral("sub-add"), url, QStringLiteral("auto"),
+    commandBlocking(QVariantList{ QStringLiteral("sub-add"), url,
+                                  select ? QStringLiteral("select")
+                                         : QStringLiteral("auto"),
                                   title, language });
 }
 
@@ -190,6 +213,15 @@ void MpvItem::onPropertyChanged(const QString &property, const QVariant &value)
     } else if (property == QStringLiteral("mute")) {
         m_muted = value.toBool();
         emit mutedChanged();
+    } else if (property == QStringLiteral("audio-device-list")) {
+        m_audioDevices = value.toList();
+        emit audioDevicesChanged();
+    } else if (property == QStringLiteral("audio-device")) {
+        const QString device = value.toString();
+        if (m_audioDevice != device) {
+            m_audioDevice = device;
+            emit audioDeviceChanged();
+        }
     } else if (property == QStringLiteral("track-list")) {
         m_tracks = value.toList();
         emit tracksChanged();

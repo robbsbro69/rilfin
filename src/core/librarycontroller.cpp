@@ -3,9 +3,12 @@
 #include "apiclient.h"
 #include "configstore.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QUrlQuery>
+
+#include <algorithm>
 
 namespace {
 
@@ -134,6 +137,72 @@ bool LibraryController::isEmpty() const
     return m_items.count() == 0;
 }
 
+int LibraryController::revision() const
+{
+    return m_revision;
+}
+
+qint64 LibraryController::loadedAtMs() const
+{
+    return m_loadedAtMs;
+}
+
+QStringList LibraryController::availableGenres() const
+{
+    return m_availableGenres;
+}
+
+QStringList LibraryController::availableTags() const
+{
+    return m_availableTags;
+}
+
+QStringList LibraryController::availableYears() const
+{
+    return m_availableYears;
+}
+
+QStringList LibraryController::availableOfficialRatings() const
+{
+    return m_availableOfficialRatings;
+}
+
+QStringList LibraryController::selectedGenres() const
+{
+    return m_selectedGenres;
+}
+
+QStringList LibraryController::selectedTags() const
+{
+    return m_selectedTags;
+}
+
+QStringList LibraryController::selectedYears() const
+{
+    return m_selectedYears;
+}
+
+QStringList LibraryController::selectedOfficialRatings() const
+{
+    return m_selectedOfficialRatings;
+}
+
+double LibraryController::minCommunityRating() const
+{
+    return m_minCommunityRating;
+}
+
+int LibraryController::activeFilterCount() const
+{
+    return m_selectedGenres.size() + m_selectedTags.size() + m_selectedYears.size()
+        + m_selectedOfficialRatings.size() + (m_minCommunityRating > 0.0 ? 1 : 0);
+}
+
+bool LibraryController::filtersActive() const
+{
+    return activeFilterCount() > 0;
+}
+
 void LibraryController::load(const QString &libraryId,
                               const QString &libraryName,
                               const QString &collectionType)
@@ -142,9 +211,19 @@ void LibraryController::load(const QString &libraryId,
         return;
     }
 
+    const bool changedLibrary = m_libraryId != libraryId;
     m_libraryId = libraryId;
     m_libraryName = libraryName;
     m_collectionType = collectionType;
+    if (changedLibrary) {
+        m_availableGenres.clear();
+        m_availableTags.clear();
+        m_availableYears.clear();
+        m_availableOfficialRatings.clear();
+        resetFilters();
+        emit filtersChanged();
+        fetchFilters(libraryId);
+    }
     emit libraryChanged();
 
     refresh();
@@ -163,7 +242,21 @@ void LibraryController::refresh()
     setHasMore(false);
     setLoading(true);
     setLoadingMore(false);
-    fetchPage(generation, 0);
+    fetchPage(generation, 0, pageSize);
+}
+
+void LibraryController::refreshQuietly()
+{
+    if (m_libraryId.isEmpty() || m_loading) {
+        return;
+    }
+
+    const int generation = ++m_generation;
+    setError(QString());
+    setLoading(true);
+    setLoadingMore(false);
+    const int limit = qMax(pageSize, qMin(m_items.count(), 1000));
+    fetchPage(generation, 0, limit);
 }
 
 void LibraryController::loadMore()
@@ -173,10 +266,10 @@ void LibraryController::loadMore()
     }
 
     setLoadingMore(true);
-    fetchPage(m_generation, m_items.count());
+    fetchPage(m_generation, m_items.count(), pageSize);
 }
 
-void LibraryController::fetchPage(int generation, int startIndex)
+void LibraryController::fetchPage(int generation, int startIndex, int limit)
 {
     m_requestedStart = startIndex;
 
@@ -188,7 +281,7 @@ void LibraryController::fetchPage(int generation, int startIndex)
     query.addQueryItem(QStringLiteral("sortBy"), sortBy());
     query.addQueryItem(QStringLiteral("sortOrder"), sortOrder());
     query.addQueryItem(QStringLiteral("startIndex"), QString::number(startIndex));
-    query.addQueryItem(QStringLiteral("limit"), QString::number(pageSize));
+    query.addQueryItem(QStringLiteral("limit"), QString::number(limit));
     query.addQueryItem(QStringLiteral("enableUserData"), QStringLiteral("true"));
     query.addQueryItem(QStringLiteral("enableImages"), QStringLiteral("true"));
     query.addQueryItem(QStringLiteral("enableImageTypes"), QStringLiteral("Primary,Backdrop"));
@@ -200,6 +293,7 @@ void LibraryController::fetchPage(int generation, int startIndex)
     } else if (m_filter == QStringLiteral("unwatched")) {
         query.addQueryItem(QStringLiteral("isPlayed"), QStringLiteral("false"));
     }
+    addFilterQuery(query);
 
     m_api->get(QStringLiteral("/Items"), query,
                [this, generation, startIndex](const ApiClient::Response &response) {
@@ -235,6 +329,9 @@ void LibraryController::fetchPage(int generation, int startIndex)
                    setTotalCount(total);
                    setHasMore(m_items.count() < total && !items.isEmpty());
                    setError(QString());
+                   m_loadedAtMs = QDateTime::currentMSecsSinceEpoch();
+                   ++m_revision;
+                   emit revisionChanged();
                    updateEmpty();
                    emit loaded();
                });
@@ -288,6 +385,254 @@ void LibraryController::setHasMore(bool more)
 void LibraryController::updateEmpty()
 {
     emit emptyChanged();
+}
+
+void LibraryController::refreshFilters()
+{
+    if (!m_libraryId.isEmpty()) {
+        fetchFilters(m_libraryId);
+    }
+}
+
+void LibraryController::setSelectedGenres(const QStringList &values)
+{
+    QStringList normalized;
+    for (const QString &value : values) {
+        const QString trimmed = value.trimmed();
+        if (!trimmed.isEmpty()) {
+            normalized.append(trimmed);
+        }
+    }
+    if (m_selectedGenres == normalized) {
+        return;
+    }
+    m_selectedGenres = normalized;
+    emit filtersChanged();
+    if (!m_libraryId.isEmpty()) {
+        refresh();
+    }
+}
+
+void LibraryController::setSelectedTags(const QStringList &values)
+{
+    QStringList normalized;
+    for (const QString &value : values) {
+        const QString trimmed = value.trimmed();
+        if (!trimmed.isEmpty()) {
+            normalized.append(trimmed);
+        }
+    }
+    if (m_selectedTags == normalized) {
+        return;
+    }
+    m_selectedTags = normalized;
+    emit filtersChanged();
+    if (!m_libraryId.isEmpty()) {
+        refresh();
+    }
+}
+
+void LibraryController::setSelectedYears(const QStringList &values)
+{
+    QStringList normalized;
+    for (const QString &value : values) {
+        const QString trimmed = value.trimmed();
+        if (!trimmed.isEmpty()) {
+            normalized.append(trimmed);
+        }
+    }
+    if (m_selectedYears == normalized) {
+        return;
+    }
+    m_selectedYears = normalized;
+    emit filtersChanged();
+    if (!m_libraryId.isEmpty()) {
+        refresh();
+    }
+}
+
+void LibraryController::setSelectedOfficialRatings(const QStringList &values)
+{
+    QStringList normalized;
+    for (const QString &value : values) {
+        const QString trimmed = value.trimmed();
+        if (!trimmed.isEmpty()) {
+            normalized.append(trimmed);
+        }
+    }
+    if (m_selectedOfficialRatings == normalized) {
+        return;
+    }
+    m_selectedOfficialRatings = normalized;
+    emit filtersChanged();
+    if (!m_libraryId.isEmpty()) {
+        refresh();
+    }
+}
+
+void LibraryController::setMinCommunityRating(double rating)
+{
+    const double normalized = qBound(0.0, rating, 10.0);
+    if (qFuzzyCompare(m_minCommunityRating + 1.0, normalized + 1.0)) {
+        return;
+    }
+    m_minCommunityRating = normalized;
+    emit filtersChanged();
+    if (!m_libraryId.isEmpty()) {
+        refresh();
+    }
+}
+
+void LibraryController::applyFilters(const QStringList &genres,
+                                     const QStringList &tags,
+                                     const QStringList &years,
+                                     const QStringList &officialRatings,
+                                     double minCommunityRating)
+{
+    const auto normalized = [](const QStringList &values) {
+        QStringList result = values;
+        result.removeDuplicates();
+        return result;
+    };
+    const QStringList nextGenres = normalized(genres);
+    const QStringList nextTags = normalized(tags);
+    const QStringList nextYears = normalized(years);
+    const QStringList nextRatings = normalized(officialRatings);
+    const double nextMinRating = qBound(0.0, minCommunityRating, 10.0);
+
+    const bool changed = m_selectedGenres != nextGenres
+        || m_selectedTags != nextTags
+        || m_selectedYears != nextYears
+        || m_selectedOfficialRatings != nextRatings
+        || !qFuzzyCompare(m_minCommunityRating + 1.0, nextMinRating + 1.0);
+    if (!changed) {
+        return;
+    }
+
+    m_selectedGenres = nextGenres;
+    m_selectedTags = nextTags;
+    m_selectedYears = nextYears;
+    m_selectedOfficialRatings = nextRatings;
+    m_minCommunityRating = nextMinRating;
+    emit filtersChanged();
+    if (!m_libraryId.isEmpty()) {
+        refresh();
+    }
+}
+
+void LibraryController::clearFilters()
+{
+    const bool hadSelection = filtersActive();
+    resetFilters();
+    if (hadSelection && !m_libraryId.isEmpty()) {
+        refresh();
+    }
+}
+
+void LibraryController::resetFilters()
+{
+    if (m_selectedGenres.isEmpty() && m_selectedTags.isEmpty()
+        && m_selectedYears.isEmpty() && m_selectedOfficialRatings.isEmpty()
+        && qFuzzyIsNull(m_minCommunityRating)) {
+        return;
+    }
+    m_selectedGenres.clear();
+    m_selectedTags.clear();
+    m_selectedYears.clear();
+    m_selectedOfficialRatings.clear();
+    m_minCommunityRating = 0.0;
+    emit filtersChanged();
+}
+
+void LibraryController::addFilterQuery(QUrlQuery &query) const
+{
+    if (!m_selectedGenres.isEmpty()) {
+        query.addQueryItem(QStringLiteral("genres"), m_selectedGenres.join(QLatin1Char(',')));
+    }
+    if (!m_selectedTags.isEmpty()) {
+        query.addQueryItem(QStringLiteral("tags"), m_selectedTags.join(QLatin1Char(',')));
+    }
+    if (!m_selectedYears.isEmpty()) {
+        query.addQueryItem(QStringLiteral("years"), m_selectedYears.join(QLatin1Char(',')));
+    }
+    if (!m_selectedOfficialRatings.isEmpty()) {
+        query.addQueryItem(QStringLiteral("officialRatings"),
+                           m_selectedOfficialRatings.join(QLatin1Char(',')));
+    }
+    if (m_minCommunityRating > 0.0) {
+        query.addQueryItem(QStringLiteral("minCommunityRating"),
+                           QString::number(m_minCommunityRating, 'f', 1));
+    }
+}
+
+void LibraryController::fetchFilters(const QString &libraryId)
+{
+    if (libraryId.isEmpty()) {
+        return;
+    }
+    const int generation = ++m_filterGeneration;
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("userId"), m_config->userId());
+    query.addQueryItem(QStringLiteral("parentId"), libraryId);
+    query.addQueryItem(QStringLiteral("includeItemTypes"), includeItemTypes());
+
+    m_api->get(QStringLiteral("/Items/Filters"), query,
+               [this, generation, libraryId](const ApiClient::Response &response) {
+                   if (generation != m_filterGeneration || libraryId != m_libraryId
+                       || !response.ok()) {
+                       return;
+                   }
+                   const QJsonObject root = response.json.object();
+
+                   QStringList genres;
+                   for (const QJsonValue &value :
+                        root.value(QStringLiteral("Genres")).toArray()) {
+                       const QString genre = value.toString();
+                       if (!genre.isEmpty() && !genres.contains(genre)) {
+                           genres.append(genre);
+                       }
+                   }
+                   genres.sort(Qt::CaseInsensitive);
+
+                   QStringList tags;
+                   for (const QJsonValue &value :
+                        root.value(QStringLiteral("Tags")).toArray()) {
+                       const QString tag = value.toString();
+                       if (!tag.isEmpty() && !tags.contains(tag)) {
+                           tags.append(tag);
+                       }
+                   }
+                   tags.sort(Qt::CaseInsensitive);
+
+                   QStringList ratings;
+                   for (const QJsonValue &value :
+                        root.value(QStringLiteral("OfficialRatings")).toArray()) {
+                       const QString rating = value.toString();
+                       if (!rating.isEmpty() && !ratings.contains(rating)) {
+                           ratings.append(rating);
+                       }
+                   }
+                   ratings.sort(Qt::CaseInsensitive);
+
+                   QStringList years;
+                   for (const QJsonValue &value :
+                        root.value(QStringLiteral("Years")).toArray()) {
+                       const int year = value.toInt();
+                       if (year > 0) {
+                           years.append(QString::number(year));
+                       }
+                   }
+                   std::sort(years.begin(), years.end(),
+                             [](const QString &a, const QString &b) {
+                                 return a.toInt() > b.toInt();
+                             });
+
+                   m_availableGenres = genres;
+                   m_availableTags = tags;
+                   m_availableYears = years;
+                   m_availableOfficialRatings = ratings;
+                   emit filtersChanged();
+               });
 }
 
 QString LibraryController::sortBy() const

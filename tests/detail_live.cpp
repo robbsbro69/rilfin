@@ -2,6 +2,7 @@
 #include "core/authmanager.h"
 #include "core/configstore.h"
 #include "sessionguard.h"
+#include "testenv.h"
 #include "core/detailcontroller.h"
 #include "models/mediaitemmodel.h"
 
@@ -142,10 +143,10 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
 
-    const QString username = qEnvironmentVariable("REEL_TEST_USER");
-    const QString password = qEnvironmentVariable("REEL_TEST_PASS");
+    const QString username = testUser();
+    const QString password = testPass();
     if (username.isEmpty() || password.isEmpty()) {
-        err() << "REEL_TEST_USER and REEL_TEST_PASS must be set" << Qt::endl;
+        err() << "RILFIN_TEST_USER and RILFIN_TEST_PASS must be set" << Qt::endl;
         return 2;
     }
 
@@ -157,7 +158,7 @@ int main(int argc, char *argv[])
 
     ConfigStore config;
     ApiClient api;
-    api.setClientVersion(QStringLiteral(REEL_VERSION));
+    api.setClientVersion(QStringLiteral(RILFIN_VERSION));
     api.setDeviceId(config.ensureDeviceId());
     AuthManager auth(&config, &api);
     SessionGuard sessionGuard(&auth);
@@ -319,6 +320,36 @@ int main(int argc, char *argv[])
         return fail("toggle favorite off", QStringLiteral("state was not restored"));
     }
     ok("favorite toggle round trip");
+
+    const QString ratingBefore = detail.ratingState();
+    if (ratingBefore != QStringLiteral("none")) {
+        detail.setRatingState(QStringLiteral("none"));
+        if (!waitForSignal(&detail, &DetailController::ratingChanged)) {
+            return fail("rating reset", QStringLiteral("timeout"));
+        }
+    }
+    detail.setRatingState(QStringLiteral("like"));
+    if (!waitForSignal(&detail, &DetailController::ratingChanged)
+        || detail.ratingState() != QStringLiteral("like")) {
+        return fail("rating like", detail.ratingState());
+    }
+    detail.setRatingState(QStringLiteral("dislike"));
+    if (!waitForSignal(&detail, &DetailController::ratingChanged)
+        || detail.ratingState() != QStringLiteral("dislike")) {
+        return fail("rating dislike", detail.ratingState());
+    }
+    detail.setRatingState(QStringLiteral("none"));
+    if (!waitForSignal(&detail, &DetailController::ratingChanged)
+        || detail.ratingState() != QStringLiteral("none")) {
+        return fail("rating clear", detail.ratingState());
+    }
+    if (ratingBefore != QStringLiteral("none")) {
+        detail.setRatingState(ratingBefore);
+        if (!waitForSignal(&detail, &DetailController::ratingChanged)) {
+            return fail("rating restore", QStringLiteral("timeout"));
+        }
+    }
+    ok("rating round trip");
 
     auth.logout();
     if (!waitForSignal(&auth, &AuthManager::logoutFinished)) {

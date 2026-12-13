@@ -22,6 +22,8 @@ public:
                              QObject *parent = nullptr);
 
     QString playbackStatus() const;
+    QString loopStatus() const;
+    bool shuffle() const;
     QVariantMap metadata() const;
     QString trackPath() const;
     qlonglong positionMicros() const;
@@ -41,6 +43,8 @@ public:
     void seek(qlonglong offset);
     void setPosition(const QString &trackPath, qlonglong position);
     void setVolume(double volume);
+    void setLoopStatus(const QString &status);
+    void setShuffle(bool shuffle);
 
     void notifyPropertiesChanged(const QStringList &names);
 

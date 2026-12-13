@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 Item {
     id: homeScreen
@@ -512,6 +512,14 @@ Item {
 
         Keys.onReturnPressed: homeScreen.activateFocused()
         Keys.onEnterPressed: homeScreen.activateFocused()
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_R
+                && (event.modifiers & (Qt.ControlModifier | Qt.AltModifier
+                                       | Qt.ShiftModifier | Qt.MetaModifier)) === 0) {
+                homeScreen.home.refreshQuietly()
+                event.accepted = true
+            }
+        }
     }
 
     onVisibleChanged: {

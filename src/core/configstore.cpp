@@ -2,6 +2,7 @@
 
 #include "playbackoptions.h"
 #include "playbackprofiles.h"
+#include "remotesubtitles.h"
 #include "themepalette.h"
 
 #include <QDebug>
@@ -16,17 +17,49 @@
 
 namespace {
 
-QString defaultConfigPath()
+constexpr QFileDevice::Permissions configPermissions =
+    QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+
+QString configHomePath()
 {
     QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (configHome.isEmpty() || !QDir::isAbsolutePath(configHome)) {
         configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     }
-    return QDir(configHome).filePath(QStringLiteral("reel/config.json"));
+    return configHome;
 }
 
-constexpr QFileDevice::Permissions configPermissions =
-    QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+QString defaultConfigPath()
+{
+    return QDir(configHomePath()).filePath(QStringLiteral("rilfin/config.json"));
+}
+
+// Reel was renamed to Rilfin before the first public release. Copy the old
+// config once so existing sessions and preferences survive the rename; the
+// old file is left in place and never modified.
+void migrateLegacyConfig(const QString &configPath)
+{
+    const QString legacyPath =
+        QDir(configHomePath()).filePath(QStringLiteral("reel/config.json"));
+    if (QFileInfo::exists(configPath) || !QFileInfo::exists(legacyPath)) {
+        return;
+    }
+
+    const QFileInfo info(configPath);
+    QDir directory = info.absoluteDir();
+    if (!directory.exists() && !QDir().mkpath(directory.absolutePath())) {
+        return;
+    }
+    QFile::setPermissions(directory.absolutePath(),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                              | QFileDevice::ExeOwner);
+
+    if (!QFile::copy(legacyPath, configPath)) {
+        qWarning() << "Could not migrate the previous config file.";
+        return;
+    }
+    QFile::setPermissions(configPath, configPermissions);
+}
 
 } // namespace
 
@@ -34,10 +67,11 @@ ConfigStore::ConfigStore(QObject *parent)
     : QObject(parent)
     , m_configPath(defaultConfigPath())
 {
+    migrateLegacyConfig(m_configPath);
     load();
 
     const bool configFileExists = QFileInfo::exists(m_configPath);
-    const QString testDeviceId = qEnvironmentVariable("REEL_TEST_DEVICE_ID").trimmed();
+    const QString testDeviceId = qEnvironmentVariable("RILFIN_TEST_DEVICE_ID").trimmed();
     if (!testDeviceId.isEmpty()) {
         m_deviceId = testDeviceId;
     }
@@ -118,7 +152,7 @@ QString ConfigStore::preferredSubtitleLanguage() const
 
 void ConfigStore::setPreferredSubtitleLanguage(const QString &language)
 {
-    const QString normalized = language.trimmed().toLower();
+    const QString normalized = normalizeSubtitleLanguage(language);
     if (m_preferredSubtitleLanguage == normalized) {
         return;
     }
@@ -442,6 +476,20 @@ void ConfigStore::setDirectPlayOnly(bool directPlayOnly)
     emit directPlayOnlyChanged();
 }
 
+bool ConfigStore::autoSkipSegments() const
+{
+    return m_autoSkipSegments;
+}
+
+void ConfigStore::setAutoSkipSegments(bool enabled)
+{
+    if (m_autoSkipSegments == enabled) {
+        return;
+    }
+    m_autoSkipSegments = enabled;
+    emit autoSkipSegmentsChanged();
+}
+
 bool ConfigStore::audioPassthrough() const
 {
     return m_audioPassthrough;
@@ -468,6 +516,54 @@ void ConfigStore::setAudioExclusive(bool enabled)
     }
     m_audioExclusive = enabled;
     emit audioExclusiveChanged();
+}
+
+QString ConfigStore::audioDevice() const
+{
+    return m_audioDevice;
+}
+
+void ConfigStore::setAudioDevice(const QString &device)
+{
+    const QString normalized = device.trimmed();
+    if (m_audioDevice == normalized) {
+        return;
+    }
+    m_audioDevice = normalized.isEmpty() ? QStringLiteral("auto") : normalized;
+    emit audioDeviceChanged();
+}
+
+QString ConfigStore::repeatMode() const
+{
+    return m_repeatMode;
+}
+
+void ConfigStore::setRepeatMode(const QString &mode)
+{
+    const QString normalized = mode.trimmed().toLower();
+    const QString next = (normalized == QStringLiteral("one")
+                          || normalized == QStringLiteral("all"))
+        ? normalized
+        : QStringLiteral("off");
+    if (m_repeatMode == next) {
+        return;
+    }
+    m_repeatMode = next;
+    emit queueModeChanged();
+}
+
+bool ConfigStore::shuffleEnabled() const
+{
+    return m_shuffleEnabled;
+}
+
+void ConfigStore::setShuffleEnabled(bool enabled)
+{
+    if (m_shuffleEnabled == enabled) {
+        return;
+    }
+    m_shuffleEnabled = enabled;
+    emit queueModeChanged();
 }
 
 QString ConfigStore::hdrToneMapping() const
@@ -622,8 +718,12 @@ bool ConfigStore::save(QString *errorMessage)
     object.insert(QStringLiteral("showInMediaControls"), m_showInMediaControls);
     object.insert(QStringLiteral("playbackQuality"), m_playbackQuality);
     object.insert(QStringLiteral("directPlayOnly"), m_directPlayOnly);
+    object.insert(QStringLiteral("autoSkipSegments"), m_autoSkipSegments);
     object.insert(QStringLiteral("audioPassthrough"), m_audioPassthrough);
     object.insert(QStringLiteral("audioExclusive"), m_audioExclusive);
+    object.insert(QStringLiteral("audioDevice"), m_audioDevice);
+    object.insert(QStringLiteral("repeatMode"), m_repeatMode);
+    object.insert(QStringLiteral("shuffleEnabled"), m_shuffleEnabled);
     object.insert(QStringLiteral("hdrToneMapping"), m_hdrToneMapping);
     object.insert(QStringLiteral("subtitleSize"), m_subtitleSize);
     object.insert(QStringLiteral("subtitleBackground"), m_subtitleBackground);
@@ -698,8 +798,8 @@ void ConfigStore::apply(const QJsonObject &object)
     m_accessToken = object.value(QStringLiteral("accessToken")).toString();
     m_preferredAudioLanguage =
         object.value(QStringLiteral("preferredAudioLanguage")).toString().trimmed().toLower();
-    m_preferredSubtitleLanguage =
-        object.value(QStringLiteral("preferredSubtitleLanguage")).toString().trimmed().toLower();
+    m_preferredSubtitleLanguage = normalizeSubtitleLanguage(
+        object.value(QStringLiteral("preferredSubtitleLanguage")).toString());
     const int limit = object.value(QStringLiteral("imageCacheLimitMb")).toInt(512);
     m_imageCacheLimitMb = qBound(32, limit, 4096);
     m_showInMediaControls =
@@ -710,10 +810,23 @@ void ConfigStore::apply(const QJsonObject &object)
         ? quality
         : defaultPlaybackQualityId();
     m_directPlayOnly = object.value(QStringLiteral("directPlayOnly")).toBool(false);
+    m_autoSkipSegments =
+        object.value(QStringLiteral("autoSkipSegments")).toBool(false);
     m_audioPassthrough =
         object.value(QStringLiteral("audioPassthrough")).toBool(false);
     m_audioExclusive =
         object.value(QStringLiteral("audioExclusive")).toBool(false);
+    const QString audioDevice =
+        object.value(QStringLiteral("audioDevice")).toString().trimmed();
+    m_audioDevice = audioDevice.isEmpty() ? QStringLiteral("auto") : audioDevice;
+    const QString repeatMode =
+        object.value(QStringLiteral("repeatMode")).toString().trimmed().toLower();
+    m_repeatMode = (repeatMode == QStringLiteral("one")
+                    || repeatMode == QStringLiteral("all"))
+        ? repeatMode
+        : QStringLiteral("off");
+    m_shuffleEnabled =
+        object.value(QStringLiteral("shuffleEnabled")).toBool(false);
     const QString toneMapping =
         object.value(QStringLiteral("hdrToneMapping")).toString().trimmed().toLower();
     m_hdrToneMapping = isHdrToneMappingId(toneMapping)

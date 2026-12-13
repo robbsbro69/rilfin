@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 FocusScope {
     id: root

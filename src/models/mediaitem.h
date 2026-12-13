@@ -51,12 +51,15 @@ struct MediaSourceInfo
     qint64 size = 0;
     qint64 bitrate = 0;
     qint64 runtimeTicks = 0;
+    int width = 0;
+    int height = 0;
     QVector<MediaStreamInfo> streams;
 };
 
 struct MediaItem
 {
     QString id;
+    QString playlistItemId;
     QString name;
     QString seriesName;
     QString seriesId;
@@ -85,8 +88,10 @@ struct MediaItem
 
     QString primaryItemId;
     QString primaryTag;
+    QString primaryImageType = QStringLiteral("Primary");
     QString posterItemId;
     QString posterTag;
+    QString posterImageType = QStringLiteral("Primary");
     QString thumbItemId;
     QString thumbTag;
     QString backdropItemId;
@@ -104,6 +109,7 @@ struct MediaItem
     double playedPercentage = 0.0;
     bool played = false;
     bool favorite = false;
+    int likes = 0;
 
     bool isEpisode() const;
     QString seasonEpisodeLabel() const;
@@ -111,6 +117,7 @@ struct MediaItem
     QString runtimeLabel() const;
     QString remainingLabel() const;
     QString ratingLabel() const;
+    QString ratingState() const;
     QString criticRatingLabel() const;
     QString metaLine() const;
 

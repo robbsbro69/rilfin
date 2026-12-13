@@ -27,11 +27,11 @@ constexpr double microsecondsPerSecond = 1000000.0;
 
 QString serviceName()
 {
-    if (qEnvironmentVariable("REEL_TEST_CONTROL") == QStringLiteral("1")) {
-        return QStringLiteral("org.mpris.MediaPlayer2.reel.test.p%1")
+    if (qEnvironmentVariable("RILFIN_TEST_CONTROL") == QStringLiteral("1")) {
+        return QStringLiteral("org.mpris.MediaPlayer2.rilfin.test.p%1")
             .arg(QCoreApplication::applicationPid());
     }
-    return QStringLiteral("org.mpris.MediaPlayer2.reel");
+    return QStringLiteral("org.mpris.MediaPlayer2.rilfin");
 }
 
 QString artworkCacheDirectory()
@@ -40,7 +40,7 @@ QString artworkCacheDirectory()
     if (cacheHome.isEmpty() || !QDir::isAbsolutePath(cacheHome)) {
         cacheHome = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     }
-    return QDir(cacheHome).filePath(QStringLiteral("reel/mpris"));
+    return QDir(cacheHome).filePath(QStringLiteral("rilfin/mpris"));
 }
 
 QUrl imageUrl(const QString &serverUrl,
@@ -86,8 +86,8 @@ public:
     {
     }
 
-    QString identity() const { return QStringLiteral("Reel"); }
-    QString desktopEntry() const { return QStringLiteral("reel"); }
+    QString identity() const { return QStringLiteral("Rilfin"); }
+    QString desktopEntry() const { return QStringLiteral("rilfin"); }
     bool canQuit() const { return false; }
     bool canRaise() const { return false; }
     bool hasTrackList() const { return false; }
@@ -127,11 +127,11 @@ public:
     }
 
     QString playbackStatus() const { return m_controller->playbackStatus(); }
-    QString loopStatus() const { return QStringLiteral("None"); }
-    void setLoopStatus(const QString &) {}
+    QString loopStatus() const { return m_controller->loopStatus(); }
+    void setLoopStatus(const QString &status) { m_controller->setLoopStatus(status); }
     double rate() const { return 1.0; }
-    bool shuffle() const { return false; }
-    void setShuffle(bool) {}
+    bool shuffle() const { return m_controller->shuffle(); }
+    void setShuffle(bool shuffle) { m_controller->setShuffle(shuffle); }
     QVariantMap metadata() const { return m_controller->metadata(); }
     double volume() const { return m_controller->volume(); }
     void setVolume(double value) { m_controller->setVolume(value); }
@@ -197,6 +197,12 @@ MprisController::MprisController(ConfigStore *config,
     connect(m_player, &PlaybackController::volumeChanged, this, [this] {
         notifyPropertiesChanged({ QStringLiteral("Volume") });
     });
+    connect(m_player, &PlaybackController::queueModeChanged, this, [this] {
+        notifyPropertiesChanged({ QStringLiteral("LoopStatus"),
+                                  QStringLiteral("Shuffle"),
+                                  QStringLiteral("CanGoNext"),
+                                  QStringLiteral("CanGoPrevious") });
+    });
 
     updateRegistration();
 }
@@ -209,13 +215,30 @@ QString MprisController::playbackStatus() const
     return m_player->isPaused() ? QStringLiteral("Paused") : QStringLiteral("Playing");
 }
 
+QString MprisController::loopStatus() const
+{
+    const QString mode = m_player->repeatMode();
+    if (mode == QStringLiteral("one")) {
+        return QStringLiteral("Track");
+    }
+    if (mode == QStringLiteral("all")) {
+        return QStringLiteral("Playlist");
+    }
+    return QStringLiteral("None");
+}
+
+bool MprisController::shuffle() const
+{
+    return m_player->shuffleEnabled();
+}
+
 QString MprisController::trackPath() const
 {
     const QString id = m_player->itemId();
     if (id.isEmpty()) {
         return QString();
     }
-    return QStringLiteral("/org/reel/track/") + id;
+    return QStringLiteral("/org/rilfin/track/") + id;
 }
 
 QVariantMap MprisController::metadata() const
@@ -336,6 +359,24 @@ void MprisController::setPosition(const QString &trackPath, qlonglong position)
 void MprisController::setVolume(double volume)
 {
     m_player->setVolume(qRound(qBound(0.0, volume, 1.0) * 100.0));
+}
+
+void MprisController::setLoopStatus(const QString &status)
+{
+    if (status == QStringLiteral("Track")) {
+        m_player->setRepeatMode(QStringLiteral("one"));
+    } else if (status == QStringLiteral("Playlist")) {
+        m_player->setRepeatMode(QStringLiteral("all"));
+    } else {
+        m_player->setRepeatMode(QStringLiteral("off"));
+    }
+}
+
+void MprisController::setShuffle(bool shuffle)
+{
+    if (m_player->shuffleEnabled() != shuffle) {
+        m_player->toggleShuffle();
+    }
 }
 
 void MprisController::notifyPropertiesChanged(const QStringList &names)
@@ -462,7 +503,7 @@ void MprisController::refreshArtwork()
     request.setRawHeader("Authorization",
                          ApiClient::makeAuthorizationHeader(m_config->deviceId(),
                                                             m_config->accessToken(),
-                                                            QStringLiteral(REEL_VERSION)));
+                                                            QStringLiteral(RILFIN_VERSION)));
     request.setRawHeader("Accept", "image/*");
     request.setTransferTimeout(15000);
 

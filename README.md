@@ -1,22 +1,22 @@
 <div align="center">
 
-# Reel
+# Rilfin
 
 **A fast, native Jellyfin desktop client for Linux.**
 No web engine, no Electron — just Qt Quick and mpv.
 
-![Reel — Home](docs/screenshots/home.png)
+![Rilfin — Home](docs/screenshots/home.png)
 
 </div>
 
 ---
 
 The official Jellyfin desktop app and the browser UI both run a full Chromium
-engine under the hood. Reel doesn't: the interface is native Qt 6 / QML, and
+engine under the hood. Rilfin doesn't: the interface is native Qt 6 / QML, and
 video is played by **libmpv** with hardware decoding. The result is a client
 that feels like a premium streaming app while staying light on memory.
 
-> Reel is an independent, unofficial project and is not affiliated with the
+> Rilfin is an independent, unofficial project and is not affiliated with the
 > Jellyfin project.
 
 ## Screenshots
@@ -30,12 +30,21 @@ that feels like a premium streaming app while staying light on memory.
 **Browse**
 - Home with a rotating hero (logo artwork, cross-fades), Continue Watching,
   Next Up, Favorites and "Latest in …" rows for every library
-- Library grids with All / Unwatched / Watched filters and Title, Date added,
-  Year and Rating sorting — paged, so huge libraries stay fast
+- Library grids with All / Unwatched / Watched filters, advanced genre, year,
+  tag, official-rating and minimum-rating filters, and Title, Date added, Year
+  and Rating sorting — paged, so huge libraries stay fast
 - Instant search across all libraries
 - Rich detail pages: ratings, quality badges (4K/1080p, HDR, 5.1/Atmos),
   cast & crew, file details, seasons and episodes, "More like this"
+- Like/dislike ratings on Detail, alongside watched and favorite state
 - Person pages with biography and every title from your library they appear in
+- Collections (box sets): browse them and open the titles inside
+- Playlists: create playlists, add titles from any detail page, reorder and
+  remove entries, and play a playlist as a queue
+- Live updates through Jellyfin's socket: new titles, watched/favorite changes
+  and playlist edits refresh Home, libraries, Detail and Playlists without a
+  restart. `R` or the refresh button reloads the current screen immediately,
+  with focus and scroll kept in place
 
 **Watch**
 - Direct play through libmpv with hardware decoding (`hwdec=auto-safe`, e.g.
@@ -43,20 +52,28 @@ that feels like a premium streaming app while staying light on memory.
 - Quality presets from Auto down to 480p, with automatic server-side
   transcoding when a file is too large or incompatible, plus a Direct play only
   mode
-- Plays the file straight from disk when Reel runs on the same machine as the
+- Plays the file straight from disk when Rilfin runs on the same machine as the
   server, and streams otherwise
 - Resume, watched state and progress sync with every other Jellyfin client
 - Audio and subtitle pickers, including external subtitles (e.g. from Bazarr)
-- Subtitle size, background, position and live delay controls
+  and preferred-language matching for embedded and external tracks
+- Remote subtitle search and download when the server has a subtitle provider
+- Media-source/version picker when an item has multiple versions
+- Repeat off/one/all and shuffle for playlists and queues
+- Audio output-device picker in the player
+- Subtitle size, background, position, live offset and drift-speed controls
 - Audio passthrough (AC3/E-AC3/DTS/TrueHD), exclusive audio output, and HDR
   tone mapping
 - Playback speed, aspect-ratio overrides and zoom
 - Skip intro / credits and seek-bar thumbnails (when the server provides them)
+- Optional auto-skip for intros and credits
 - Chapter list, chapter markers on the seek bar, and previous/next chapter keys
-- Previous/next episode buttons, elapsed/remaining/“Ends at” time display and
-  buffered ranges on the seek bar
+- Previous/next episode buttons, total duration at the end of the seek bar, an
+  elapsed/remaining/“Ends at” time beside the shortcuts icon, and buffered
+  ranges
 - Mini player mode for keeping playback visible in a small window
-- Up Next card with autoplay for the next episode
+- Up Next prompt in the last 20 seconds with autoplay for the next episode or
+  queued item, plus a dismiss action that keeps the current video playing
 - Media keys and desktop media controls via MPRIS
 
 **Make it yours**
@@ -80,36 +97,36 @@ that feels like a premium streaming app while staying light on memory.
 ### Try it (any distro with Nix)
 
 ```bash
-nix run github:robbsbro69/reel
+nix run github:robbsbro69/rilfin
 ```
 
 This works on NixOS and on any other distro with
 [Nix](https://nixos.org/download) installed and flakes enabled.
 
 > **Not on NixOS?** Nix-built graphical apps often can't find your system's
-> GPU drivers (especially NVIDIA). If Reel fails to start or shows a black
+> GPU drivers (especially NVIDIA). If Rilfin fails to start or shows a black
 > window, run it through [nixGL](https://github.com/nix-community/nixGL):
 >
 > ```bash
-> nix run --impure github:nix-community/nixGL -- nix run github:robbsbro69/reel
+> nix run --impure github:nix-community/nixGL -- nix run github:robbsbro69/rilfin
 > ```
 
 ### Add it to a NixOS flake
 
 ```nix
 {
-  inputs.reel = {
-    url = "github:robbsbro69/reel";
+  inputs.rilfin = {
+    url = "github:robbsbro69/rilfin";
     inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { nixpkgs, reel, ... }: {
+  outputs = { nixpkgs, rilfin, ... }: {
     nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
         ({ pkgs, ... }: {
           environment.systemPackages = [
-            reel.packages.${pkgs.stdenv.hostPlatform.system}.default
+            rilfin.packages.${pkgs.stdenv.hostPlatform.system}.default
           ];
         })
       ];
@@ -118,11 +135,11 @@ This works on NixOS and on any other distro with
 }
 ```
 
-Reel installs a desktop entry and icon, so it shows up in your app launcher.
+Rilfin installs a desktop entry and icon, so it shows up in your app launcher.
 
 ### Build without Nix (Arch, Fedora, …)
 
-Reel is a regular CMake project. You need **Qt 6.5+** (Base, Declarative,
+Rilfin is a regular CMake project. You need **Qt 6.5+** (Base, Declarative,
 Wayland, SVG, Image Formats, Shader Tools), **libmpv** and
 [**mpvqt**](https://invent.kde.org/libraries/mpvqt), plus CMake and Ninja.
 
@@ -137,10 +154,10 @@ sudo dnf install qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwayland-devel \
   mpvqt-devel cmake ninja-build
 
 # Build, run, and optionally install for your user
-git clone https://github.com/robbsbro69/reel && cd reel
+git clone https://github.com/robbsbro69/rilfin && cd rilfin
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/reel
+./build/rilfin
 cmake --install build --prefix ~/.local
 ```
 
@@ -156,6 +173,7 @@ Windows and macOS are not supported for now.
 | --- | --- |
 | Arrow keys | Move focus |
 | Enter | Open / activate |
+| R | Refresh the current screen |
 | Esc / Backspace | Go back |
 
 **In the player**
@@ -173,8 +191,8 @@ Windows and macOS are not supported for now.
 | 0 | Reset zoom |
 | P | Toggle mini player |
 | PageUp / PageDown | Previous / next episode |
-| Z / X | Subtitle delay − / + 0.1 s |
-| Shift+Z | Reset subtitle delay |
+| Z / X | Subtitles earlier / later 0.1 s |
+| Shift+Z | Reset subtitle offset |
 | , / . | Previous / next chapter |
 | C | Chapter list |
 | N | Next episode |
@@ -190,35 +208,55 @@ Some features need support on the Jellyfin side:
 - **Seek-bar thumbnails** — enable trickplay image extraction for your
   libraries in the Jellyfin dashboard.
 - **Skip intro / credits** — install a media-segment provider plugin, such as
-  [Intro Skipper](https://github.com/intro-skipper/intro-skipper).
+  [Intro Skipper](https://github.com/intro-skipper/intro-skipper). The optional
+  auto-skip setting uses the same segment data. The Up Next prompt does not
+  require the plugin.
+- **Remote subtitle search** — requires a subtitle provider (for example
+  OpenSubtitles) configured in Jellyfin and the user's “Allow subtitle
+  management” permission. The subtitles menu also has “Sync subtitles…” for
+  constant offset and drift-speed correction; burned-in subtitles cannot be
+  shifted, so prefer an embedded soft subtitle when the release has one.
 
-Without them, Reel simply hides those features.
+Without them, Rilfin simply hides those features.
 
-> Reel prefers direct play and only asks Jellyfin to transcode when you pick a
+## Server administration
+
+Rilfin is a client, not an admin panel. It intentionally does **not** use
+Jellyfin's admin APIs: you cannot trigger a library scan, edit metadata,
+manage users or API keys, change server settings or create/delete collections
+from Rilfin. Those actions belong in the Jellyfin dashboard. Rilfin only uses
+user-scoped APIs, plus editing the playlists you own.
+
+Refresh and live updates reload Rilfin's **view**. They cannot make Jellyfin scan
+the disk: if you copy new files into a library folder, Jellyfin's scheduled or
+manual scan must find them first. Once Jellyfin knows about them, Rilfin shows
+them via its socket connection (with a polling fallback) without a restart.
+
+> Rilfin prefers direct play and only asks Jellyfin to transcode when you pick a
 > lower quality or the file is incompatible. Transcoding uses your server's CPU
 > or GPU, so Direct play only is available in Settings if you want to avoid it.
 
 ## Privacy
 
-- Reel talks only to the Jellyfin server you log in to. No telemetry.
+- Rilfin talks only to the Jellyfin server you log in to. No telemetry.
 - Your password is never stored. The session token lives in
-  `~/.config/reel/config.json`, readable only by you (mode `0600`).
+  `~/.config/rilfin/config.json`, readable only by you (mode `0600`).
 - Tokens are sent as HTTP headers, never in URLs or logs.
 
 | Path | Contents |
 | --- | --- |
-| `~/.config/reel/config.json` | Server, session and preferences |
-| `~/.cache/reel/images` | Artwork cache (size limit and Clear cache in Settings) |
+| `~/.config/rilfin/config.json` | Server, session and preferences |
+| `~/.cache/rilfin/images` | Artwork cache (size limit and Clear cache in Settings) |
 
 ## Building from source
 
 ```bash
-git clone https://github.com/robbsbro69/reel
-cd reel
+git clone https://github.com/robbsbro69/rilfin
+cd rilfin
 
-nix build                      # package → ./result/bin/reel
+nix build                      # package → ./result/bin/rilfin
 nix develop -c bash -c 'cmake -B build -G Ninja && cmake --build build'
-./build/reel                   # run inside `nix develop`
+./build/rilfin                   # run inside `nix develop`
 ```
 
 Tech stack: C++20, Qt 6 (Quick/QML), [mpvqt](https://invent.kde.org/libraries/mpvqt)
@@ -237,10 +275,9 @@ and roadmap.
 
 - Lower idle memory use
 - Music library and player
-- Collections and playlists screens
 - Multiple servers and user profiles
-- Remaining playback parity: audio passthrough, HDR tone mapping, speed,
-  subtitle controls and chapters
+- Remaining playback parity: remote-player control/casting and a persistent
+  play queue across launches
 - Offline downloads
 
 ## Credits

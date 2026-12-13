@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 FocusScope {
     id: root
@@ -135,7 +135,7 @@ FocusScope {
             }
         }
 
-        ReelTextField {
+        RilfinTextField {
             id: searchField
             objectName: "searchField"
             accessibleName: qsTr("Search")

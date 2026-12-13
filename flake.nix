@@ -1,5 +1,5 @@
 {
-  description = "Reel — a native Jellyfin desktop client";
+  description = "Rilfin — a native Jellyfin desktop client";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -18,13 +18,13 @@
     {
       packages = forAllSystems (system: {
         default = (pkgsFor system).callPackage ./package.nix { };
-        reel = self.packages.${system}.default;
+        rilfin = self.packages.${system}.default;
       });
 
       apps = forAllSystems (system: {
         default = {
           type = "app";
-          program = "${self.packages.${system}.default}/bin/reel";
+          program = "${self.packages.${system}.default}/bin/rilfin";
         };
       });
 
@@ -40,6 +40,7 @@
             qt6.qtshadertools
             qt6.qtimageformats
             qt6.qtsvg
+            qt6.qtwebsockets
             kdePackages.mpvqt
             mpv
             inter
@@ -49,7 +50,7 @@
             export QT_QPA_PLATFORM="''${QT_QPA_PLATFORM:-wayland;xcb}"
             export QSG_RHI_BACKEND="''${QSG_RHI_BACKEND:-opengl}"
             unset QT_QPA_PLATFORMTHEME
-            export REEL_FONT_DIR="${(pkgsFor system).inter}/share/fonts/truetype"
+            export RILFIN_FONT_DIR="${(pkgsFor system).inter}/share/fonts/truetype"
             export QML2_IMPORT_PATH="${(pkgsFor system).qt6.qtdeclarative}/lib/qt-6/qml''${QML2_IMPORT_PATH:+:''${QML2_IMPORT_PATH}}"
           '';
         };

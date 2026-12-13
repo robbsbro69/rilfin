@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 Item {
     id: root
@@ -18,8 +18,9 @@ Item {
         "chevron-down", "chevron-left", "chevron-right", "chevron-up",
         "rotate-ccw", "rotate-cw", "clock", "help-circle", "question", "info",
         "heart", "heart-filled", "dots-three", "sparkle", "stack", "playlist",
-        "queue", "film-reel", "speaker-high", "book", "book-open", "music",
-        "music-notes", "image", "popcorn", "monitor-play",
+        "queue", "repeat", "repeat-once", "shuffle", "funnel", "thumbs-up",
+        "thumbs-down", "film-reel", "speaker-high",
+        "book", "book-open", "music", "music-notes", "image", "popcorn", "monitor-play",
         "globe-hemisphere-west", "star", "mask-happy", "ghost", "sword", "folder"
     ]
     readonly property string baseName: iconNames.indexOf(name) >= 0 ? name : "squares-four"

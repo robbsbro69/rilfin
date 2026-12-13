@@ -42,6 +42,18 @@ int subtitlePositionValue(const QString &position);
 QString subtitlePositionLabel(const QString &position);
 QVariantList subtitlePositionOptions();
 
+double clampSubtitleDelay(double delay);
+double steppedSubtitleDelay(double delay, double delta);
+QString subtitleDelayLabel(double delay);
+
+double defaultSubtitleSpeed();
+double clampSubtitleSpeed(double speed);
+double steppedSubtitleSpeed(double speed, int direction);
+QString subtitleSpeedLabel(double speed);
+
+int upNextLeadSeconds();
+bool shouldPromptUpNext(double position, double duration, bool hasNext);
+
 QString defaultTimeDisplay();
 bool isTimeDisplay(const QString &mode);
 QString normalizeTimeDisplay(const QString &mode);

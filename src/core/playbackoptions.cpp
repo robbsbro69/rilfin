@@ -314,6 +314,73 @@ QVariantList subtitlePositionOptions()
     return options;
 }
 
+double clampSubtitleDelay(double delay)
+{
+    if (!std::isfinite(delay)) {
+        return 0.0;
+    }
+    return qBound(-300.0, delay, 300.0);
+}
+
+double steppedSubtitleDelay(double delay, double delta)
+{
+    const double next = clampSubtitleDelay(delay) + delta;
+    return clampSubtitleDelay(std::round(next * 10.0) / 10.0);
+}
+
+QString subtitleDelayLabel(double delay)
+{
+    const double clamped = clampSubtitleDelay(delay);
+    const double rounded = std::round(clamped * 10.0) / 10.0;
+    if (qFuzzyIsNull(rounded)) {
+        return QStringLiteral("0.0 s");
+    }
+    return QStringLiteral("%1%2 s")
+        .arg(rounded > 0.0 ? QStringLiteral("+") : QStringLiteral("-"))
+        .arg(QString::number(std::abs(rounded), 'f', 1));
+}
+
+double defaultSubtitleSpeed()
+{
+    return 1.0;
+}
+
+double clampSubtitleSpeed(double speed)
+{
+    if (!std::isfinite(speed)) {
+        return defaultSubtitleSpeed();
+    }
+    return qBound(0.5, speed, 2.0);
+}
+
+double steppedSubtitleSpeed(double speed, int direction)
+{
+    constexpr double speedStep = 0.01;
+    const double base = clampSubtitleSpeed(speed);
+    const double step = direction < 0 ? -speedStep : direction > 0 ? speedStep : 0.0;
+    return clampSubtitleSpeed(std::round((base + step) / speedStep) * speedStep);
+}
+
+QString subtitleSpeedLabel(double speed)
+{
+    return QString::number(clampSubtitleSpeed(speed), 'f', 2)
+        + QStringLiteral("×");
+}
+
+int upNextLeadSeconds()
+{
+    return 20;
+}
+
+bool shouldPromptUpNext(double position, double duration, bool hasNext)
+{
+    if (!hasNext || duration <= 0.0 || position < 0.0) {
+        return false;
+    }
+    const double remaining = duration - position;
+    return remaining > 0.0 && remaining <= static_cast<double>(upNextLeadSeconds());
+}
+
 QString defaultTimeDisplay()
 {
     return QStringLiteral("endsAt");

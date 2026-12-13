@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Drive Reel through its in-app control channel for live UI checks.
+"""Drive Rilfin through its in-app control channel for live UI checks.
 
-Requires REEL_TEST_USER / REEL_TEST_PASS and a built binary (default:
-result/bin/reel). Every launch uses a fresh temporary XDG config/cache and
+Requires RILFIN_TEST_USER / RILFIN_TEST_PASS and a built binary (default:
+result/bin/rilfin). Every launch uses a fresh temporary XDG config/cache and
 logs out through the control channel in a finally block.
 """
 
@@ -18,11 +18,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from reelctl import ReelControl, ReelControlError, test_environment
+from rilfinctl import (RilfinControl, RilfinControlError, test_credentials,
+                       test_environment)
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_BINARY = ROOT / "result/bin/reel"
-TEST_APP_ID = "reel-test"
+DEFAULT_BINARY = ROOT / "result/bin/rilfin"
+TEST_APP_ID = "rilfin-test"
 TEST_WORKSPACE = 9
 FAILURES: list[str] = []
 
@@ -81,17 +82,16 @@ def check(name: str, condition: object, detail: object = None) -> None:
         FAILURES.append(name)
 
 
-class ReelApp:
+class RilfinApp:
     def __init__(self, binary: Path, extra_env: dict[str, str] | None = None,
                  config: dict | None = None):
-        user = os.environ.get("REEL_TEST_USER", "")
-        password = os.environ.get("REEL_TEST_PASS", "")
+        user, password = test_credentials()
         if not user or not password:
-            raise SystemExit("REEL_TEST_USER and REEL_TEST_PASS must be set")
+            raise SystemExit("RILFIN_TEST_USER and RILFIN_TEST_PASS must be set")
         if not binary.exists():
-            raise SystemExit(f"reel binary not found: {binary}")
+            raise SystemExit(f"rilfin binary not found: {binary}")
 
-        self.root = Path(tempfile.mkdtemp(prefix="reel-ui.", dir="/tmp/opencode"))
+        self.root = Path(tempfile.mkdtemp(prefix="rilfin-ui.", dir="/tmp/opencode"))
         env = test_environment()
         env["XDG_CONFIG_HOME"] = str(self.root / "config")
         env["XDG_CACHE_HOME"] = str(self.root / "cache")
@@ -100,20 +100,20 @@ class ReelApp:
         if extra_env:
             env.update(extra_env)
         if config is not None:
-            config_dir = self.root / "config" / "reel"
+            config_dir = self.root / "config" / "rilfin"
             config_dir.mkdir(parents=True)
             config_path = config_dir / "config.json"
             config_path.write_text(json.dumps(config))
             config_path.chmod(0o600)
-        self.log_path = self.root / "reel.log"
+        self.log_path = self.root / "rilfin.log"
         self.log = open(self.log_path, "wb")
         self.proc = subprocess.Popen(
             [str(binary)], env=env, stdout=self.log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=True)
-        self.ctl = ReelControl(self.proc.pid)
+        self.ctl = RilfinControl(self.proc.pid)
         self.ctl.wait_until_ready(30)
         if not place_on_test_workspace(self.proc.pid):
-            self._abort("could not move the reel-test window to workspace "
+            self._abort("could not move the rilfin-test window to workspace "
                         f"{TEST_WORKSPACE}")
         self.ctl.login(user, password)
         self.ctl.wait_for(lambda s: s["auth"]["authenticated"], 30, 0.5,
@@ -157,25 +157,25 @@ class ReelApp:
         shutil.rmtree(self.root, ignore_errors=True)
 
 
-def server_config(app: ReelApp) -> dict:
-    path = app.root / "config/reel/config.json"
+def server_config(app: RilfinApp) -> dict:
+    path = app.root / "config/rilfin/config.json"
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def server_items(app: ReelApp, params: dict) -> list[dict]:
+def server_items(app: RilfinApp, params: dict) -> list[dict]:
     import urllib.parse
     import urllib.request
 
     config = server_config(app)
     server = config.get("serverUrl", "http://localhost:8096").rstrip("/")
-    device_id = config.get("deviceId", "reel-test")
+    device_id = config.get("deviceId", "rilfin-test")
     token = config.get("accessToken", "")
     query = urllib.parse.urlencode(params)
     request = urllib.request.Request(
         f"{server}/Items?{query}",
         headers={
             "Authorization": (
-                'MediaBrowser Client="Reel", Device="Reel test", '
+                'MediaBrowser Client="Rilfin", Device="Rilfin test", '
                 f'DeviceId="{device_id}", Version="0.1.0", Token="{token}"'
             )
         })
@@ -183,7 +183,54 @@ def server_items(app: ReelApp, params: dict) -> list[dict]:
         return json.loads(response.read().decode()).get("Items", [])
 
 
-def find_chapter_item(app: ReelApp, minimum: int = 2) -> tuple[str, int] | None:
+
+
+def server_call(app: RilfinApp, path: str, method: str) -> bool:
+    import urllib.request
+
+    config = server_config(app)
+    server = config.get("serverUrl", "http://localhost:8096").rstrip("/")
+    device_id = config.get("deviceId", "rilfin-test")
+    token = config.get("accessToken", "")
+    request = urllib.request.Request(
+        server + path, method=method,
+        data=b"" if method == "POST" else None,
+        headers={
+            "Authorization": (
+                'MediaBrowser Client="Rilfin", Device="Rilfin test", '
+                f'DeviceId="{device_id}", Version="0.1.0", Token="{token}"'
+            )
+        })
+    try:
+        with urllib.request.urlopen(request, timeout=20):
+            return True
+    except Exception:  # noqa: BLE001 - the test reports the failure
+        return False
+
+
+def server_delete_item(app: RilfinApp, item_id: str) -> None:
+    import urllib.request
+
+    config = server_config(app)
+    server = config.get("serverUrl", "http://localhost:8096").rstrip("/")
+    device_id = config.get("deviceId", "rilfin-test")
+    token = config.get("accessToken", "")
+    request = urllib.request.Request(
+        f"{server}/Items/{item_id}", method="DELETE",
+        headers={
+            "Authorization": (
+                'MediaBrowser Client="Rilfin", Device="Rilfin test", '
+                f'DeviceId="{device_id}", Version="0.1.0", Token="{token}"'
+            )
+        })
+    try:
+        with urllib.request.urlopen(request, timeout=20):
+            pass
+    except Exception:  # noqa: BLE001 - cleanup is best effort
+        pass
+
+
+def find_chapter_item(app: RilfinApp, minimum: int = 2) -> tuple[str, int] | None:
     config = server_config(app)
     items = server_items(app, {
         "userId": config.get("userId", ""),
@@ -200,7 +247,7 @@ def find_chapter_item(app: ReelApp, minimum: int = 2) -> tuple[str, int] | None:
     return None
 
 
-def find_episode_with_neighbors(app: ReelApp) -> tuple[str, str, str] | None:
+def find_episode_with_neighbors(app: RilfinApp) -> tuple[str, str, str] | None:
     config = server_config(app)
     items = server_items(app, {
         "userId": config.get("userId", ""),
@@ -222,7 +269,38 @@ def find_episode_with_neighbors(app: ReelApp) -> tuple[str, str, str] | None:
     return None
 
 
-def find_hdr_item(app: ReelApp) -> tuple[str, str] | None:
+def find_episode_with_external_english(app: RilfinApp) -> tuple[str, str] | None:
+    config = server_config(app)
+    items = server_items(app, {
+        "userId": config.get("userId", ""),
+        "includeItemTypes": "Episode",
+        "recursive": "true",
+        "limit": "1000",
+        "fields": "MediaStreams,SeriesName,IndexNumber,ParentIndexNumber",
+        "enableImages": "false",
+    })
+    for item in items:
+        for stream in item.get("MediaStreams") or []:
+            if (stream.get("Type") == "Subtitle"
+                    and (stream.get("Language") or "").lower().startswith("en")
+                    and stream.get("IsExternal")):
+                return item["Id"], item.get("Name") or ""
+    return None
+
+
+def find_movie_ids(app: RilfinApp, minimum: int = 1) -> list[str]:
+    config = server_config(app)
+    items = server_items(app, {
+        "userId": config.get("userId", ""),
+        "includeItemTypes": "Movie",
+        "recursive": "true",
+        "limit": str(max(minimum, 10)),
+        "enableImages": "false",
+    })
+    return [item["Id"] for item in items if item.get("Id")][:max(minimum, 1)]
+
+
+def find_hdr_item(app: RilfinApp) -> tuple[str, str] | None:
     config = server_config(app)
     items = server_items(app, {
         "userId": config.get("userId", ""),
@@ -244,12 +322,12 @@ def find_hdr_item(app: ReelApp) -> tuple[str, str] | None:
     return None
 
 
-def item_rect(app: ReelApp, object_name: str) -> dict | None:
+def item_rect(app: RilfinApp, object_name: str) -> dict | None:
     reply = app.ctl.send(f"rect {object_name}", timeout=10.0)
     return reply if reply.get("ok") else None
 
 
-def check_menu_alignment(app: ReelApp, label: str, button: str, menu: str) -> None:
+def check_menu_alignment(app: RilfinApp, label: str, button: str, menu: str) -> None:
     app.ctl.click(button)
     time.sleep(0.35)
     anchor = item_rect(app, button)
@@ -267,12 +345,20 @@ def check_menu_alignment(app: ReelApp, label: str, button: str, menu: str) -> No
     time.sleep(0.2)
 
 
-def wait_home(app: ReelApp, seconds: float = 12.0) -> dict:
+def wait_home(app: RilfinApp, seconds: float = 12.0) -> dict:
     time.sleep(seconds)
     return app.ctl.state()
 
 
-def open_hero_detail(app: ReelApp, timeout: float = 20.0) -> dict:
+def close_player(app: RilfinApp, timeout: float = 20.0) -> dict:
+    app.ctl.hover("playerOverlay")
+    time.sleep(0.3)
+    app.ctl.click("backButton")
+    return app.ctl.wait_for(lambda s: not s["player"]["active"], timeout,
+                            description="player closed")
+
+
+def open_hero_detail(app: RilfinApp, timeout: float = 20.0) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         app.ctl.click("heroPlayButton")
@@ -280,12 +366,177 @@ def open_hero_detail(app: ReelApp, timeout: float = 20.0) -> dict:
             return app.ctl.wait_for(
                 lambda s: s["detailVisible"] and s["detailPlayLabel"], 5,
                 description="hero detail")
-        except ReelControlError:
+        except RilfinControlError:
             time.sleep(0.5)
-    raise ReelControlError("hero button did not open Detail")
+    raise RilfinControlError("hero button did not open Detail")
 
 
-def library_section(app: ReelApp) -> None:
+def ratings_section(app: RilfinApp) -> None:
+    wait_home(app, 10)
+    state = open_hero_detail(app)
+    original = state.get("detailRatingState", "none")
+    if original != "none":
+        app.ctl.click("detailLikeButton" if original == "like" else "detailDislikeButton")
+        app.ctl.wait_for(lambda s: s["detailRatingState"] == "none", 15,
+                         description="rating reset")
+
+    app.ctl.click("detailLikeButton")
+    state = app.ctl.wait_for(lambda s: s["detailRatingState"] == "like", 15,
+                             description="like")
+    check("like updates Detail", state["detailRatingState"] == "like",
+          state["detailRatingState"])
+    app.ctl.click("detailDislikeButton")
+    state = app.ctl.wait_for(lambda s: s["detailRatingState"] == "dislike", 15,
+                             description="dislike")
+    check("dislike updates Detail", state["detailRatingState"] == "dislike",
+          state["detailRatingState"])
+    app.ctl.click("detailDislikeButton")
+    app.ctl.wait_for(lambda s: s["detailRatingState"] == "none", 15,
+                     description="rating cleared")
+    check("clicking the active rating clears it",
+          app.ctl.state()["detailRatingState"] == "none")
+    app.shot("m10-detail-ratings.png")
+
+    if original != "none":
+        app.ctl.click("detailLikeButton" if original == "like" else "detailDislikeButton")
+        app.ctl.wait_for(lambda s: s["detailRatingState"] == original, 15,
+                         description="rating restored")
+
+    app.ctl.resize(960, 1056)
+    time.sleep(1.5)
+    state = app.ctl.state()
+    like_rect = item_rect(app, "detailLikeButton")
+    dislike_rect = item_rect(app, "detailDislikeButton")
+    check("rating buttons fit a narrow detail layout",
+          bool(like_rect and dislike_rect
+               and like_rect.get("visible") and dislike_rect.get("visible")
+               and like_rect["x"] >= 0
+               and dislike_rect["x"] + dislike_rect["width"] <= state["width"]),
+          (like_rect, dislike_rect, state["width"]))
+    app.shot("m10-detail-ratings-960.png")
+    app.ctl.resize(1920, 1080)
+    time.sleep(0.8)
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s["detailVisible"], 20,
+                     description="rating detail back")
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("ratings have no QML warnings", not warnings, warnings)
+
+
+def filters_section(app: RilfinApp) -> None:
+    state = wait_home(app)
+    library = next((item for item in state["libraries"] if item["name"] == "English"),
+                   state["libraries"][0] if state["libraries"] else None)
+    if library is None:
+        check("library available for filters", False)
+        return
+    app.ctl.click("rail-" + library["id"])
+    state = app.ctl.wait_for(
+        lambda s: s["library"]["id"] == library["id"]
+        and s["library"]["itemCount"] > 0
+        and len(s["library"].get("availableGenres", [])) > 0,
+        30, description="library filters")
+    genres = state["library"]["availableGenres"]
+    genre = "Drama" if "Drama" in genres else genres[0]
+    before_total = state["library"]["totalCount"]
+
+    app.ctl.click("filtersButton")
+    state = app.ctl.wait_for(lambda s: s.get("libraryFiltersOpen") is True, 10,
+                             description="filter panel")
+    panel = item_rect(app, "filterPanel")
+    check("filter panel opens", bool(panel and panel.get("visible")), panel)
+    app.shot("m10-filters-panel.png")
+
+    app.ctl.click(f"filterGenre-{genre}")
+    time.sleep(0.2)
+    app.ctl.click("filterApplyButton")
+    state = app.ctl.wait_for(
+        lambda s: s["library"]["filtersActive"]
+        and genre in s["library"]["selectedGenres"]
+        and not s["library"]["loading"], 30, description="genre filter applied")
+    check("genre filter is applied",
+          state["library"]["filtersActive"]
+          and state["library"]["activeFilterCount"] >= 1
+          and genre in state["library"]["selectedGenres"],
+          (state["library"]["activeFilterCount"],
+           state["library"]["selectedGenres"]))
+    check("genre filter reduces or keeps the result count",
+          state["library"]["totalCount"] <= before_total,
+          (before_total, state["library"]["totalCount"]))
+    app.shot("m10-filters-applied.png")
+
+    app.ctl.click("filtersButton")
+    app.ctl.wait_for(lambda s: bool(item_rect(app, "filterPanel")
+                                   and item_rect(app, "filterPanel").get("visible")),
+                     10, description="filter panel reopen")
+    app.ctl.click("filterClearButton")
+    state = app.ctl.wait_for(
+        lambda s: not s["library"]["filtersActive"]
+        and not s["library"]["selectedGenres"]
+        and not s["library"]["loading"], 30, description="filters cleared")
+    check("clear all restores the library",
+          not state["library"]["filtersActive"]
+          and state["library"]["totalCount"] >= 0,
+          state["library"])
+
+    app.ctl.click("filtersButton")
+    app.ctl.wait_for(lambda s: bool(item_rect(app, "filterPanel")
+                                   and item_rect(app, "filterPanel").get("visible")),
+                     10, description="filter panel for rating")
+    app.ctl.click("filterMinRating-8")
+    app.ctl.click("filterApplyButton")
+    state = app.ctl.wait_for(
+        lambda s: abs(s["library"]["minCommunityRating"] - 8.0) < 0.01
+        and not s["library"]["loading"], 30, description="minimum rating filter")
+    check("minimum rating filter is applied",
+          abs(state["library"]["minCommunityRating"] - 8.0) < 0.01,
+          state["library"]["minCommunityRating"])
+    app.ctl.click("filtersButton")
+    app.ctl.wait_for(lambda s: bool(item_rect(app, "filterPanel")
+                                   and item_rect(app, "filterPanel").get("visible")),
+                     10, description="filter panel clear rating")
+    app.ctl.click("filterClearButton")
+    app.ctl.wait_for(lambda s: not s["library"]["filtersActive"]
+                     and not s["library"]["loading"], 30,
+                     description="rating filter cleared")
+
+    app.ctl.click("filtersButton")
+    app.ctl.wait_for(lambda s: bool(item_rect(app, "filterPanel")
+                                   and item_rect(app, "filterPanel").get("visible")),
+                     10, description="filter panel escape")
+    app.ctl.key("Escape")
+    time.sleep(0.4)
+    panel = item_rect(app, "filterPanel")
+    check("escape closes the filter panel",
+          not panel or not panel.get("visible"), panel)
+
+    app.ctl.resize(960, 1056)
+    time.sleep(1.5)
+    app.ctl.click("filtersButton")
+    time.sleep(0.5)
+    panel = item_rect(app, "filterPanel")
+    apply_rect = item_rect(app, "filterApplyButton")
+    check("narrow filter panel stays inside the window",
+          bool(panel and panel.get("visible")
+               and panel["x"] >= 0
+               and panel["x"] + panel["width"] <= 960
+               and apply_rect and apply_rect.get("visible")),
+          (panel, apply_rect))
+    app.shot("m10-filters-960.png")
+    app.ctl.key("Escape")
+    app.ctl.resize(1920, 1080)
+    time.sleep(0.8)
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("filters have no QML warnings", not warnings, warnings)
+
+
+def library_section(app: RilfinApp) -> None:
     state = wait_home(app)
     libraries = state["libraries"]
     library = next((item for item in libraries if item["name"] == "English"), None)
@@ -346,7 +597,7 @@ def library_section(app: ReelApp) -> None:
     app.shot("phase5-library-return.png")
 
 
-def focus_section(app: ReelApp) -> None:
+def focus_section(app: RilfinApp) -> None:
     wait_home(app)
     samples = []
     deadline = time.time() + 15
@@ -370,11 +621,11 @@ def focus_section(app: ReelApp) -> None:
           app.ctl.state().get("homeFocusRow"))
 
 
-def mpris_service(app: ReelApp) -> str:
-    return f"org.mpris.MediaPlayer2.reel.test.p{app.proc.pid}"
+def mpris_service(app: RilfinApp) -> str:
+    return f"org.mpris.MediaPlayer2.rilfin.test.p{app.proc.pid}"
 
 
-def mpris_get(app: ReelApp, interface: str, prop: str) -> str:
+def mpris_get(app: RilfinApp, interface: str, prop: str) -> str:
     result = subprocess.run(
         ["busctl", "--user", "--no-pager", "get-property",
          mpris_service(app), "/org/mpris/MediaPlayer2",
@@ -383,14 +634,14 @@ def mpris_get(app: ReelApp, interface: str, prop: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def mpris_available(app: ReelApp) -> bool:
+def mpris_available(app: RilfinApp) -> bool:
     result = subprocess.run(
         ["busctl", "--user", "--no-pager", "status", mpris_service(app)],
         capture_output=True, text=True, timeout=10)
     return result.returncode == 0
 
 
-def favorites_section(app: ReelApp) -> None:
+def favorites_section(app: RilfinApp) -> None:
     state = wait_home(app)
     initial_count = state.get("favoritesCount", 0)
 
@@ -451,10 +702,10 @@ def favorites_section(app: ReelApp) -> None:
           (initial_count, state.get("favoritesCount")))
 
 
-def mpris_section(app: ReelApp) -> None:
+def mpris_section(app: RilfinApp) -> None:
     wait_home(app)
     check("MPRIS service is registered by default", mpris_available(app))
-    check("MPRIS identity", mpris_get(app, "org.mpris.MediaPlayer2", "Identity") == 's "Reel"',
+    check("MPRIS identity", mpris_get(app, "org.mpris.MediaPlayer2", "Identity") == 's "Rilfin"',
           mpris_get(app, "org.mpris.MediaPlayer2", "Identity"))
     check("MPRIS starts stopped",
           "Stopped" in mpris_get(app, "org.mpris.MediaPlayer2.Player", "PlaybackStatus"),
@@ -463,8 +714,16 @@ def mpris_section(app: ReelApp) -> None:
     app.ctl.click("rail-settings")
     app.ctl.wait_for(lambda s: s["screen"] == "settings", 10, description="settings")
     time.sleep(1)
-    app.ctl.send("wheel 0 -1 12")
-    time.sleep(0.5)
+    # The toggle sits below the fold now that Appearance is at the top of
+    # Settings, so scroll until it is actually inside the window.
+    for _ in range(20):
+        rect = app.ctl.send("rect mediaControlsToggle")
+        viewport = app.ctl.state().get("height", 1080)
+        if (rect.get("ok") and rect.get("visible")
+                and 120 <= rect.get("y", -1) <= viewport - 80):
+            break
+        app.ctl.send("wheel 0 -1 4")
+        time.sleep(0.2)
     app.shot("phase-m2-settings-media-controls.png")
     app.ctl.click("mediaControlsToggle")
     app.ctl.wait_for(lambda s: not s["settings"]["showInMediaControls"], 10,
@@ -533,7 +792,7 @@ def mpris_section(app: ReelApp) -> None:
     check("MPRIS remains registered after playback", mpris_available(app))
 
 
-def scroll_section(app: ReelApp) -> None:
+def scroll_section(app: RilfinApp) -> None:
     wait_home(app)
     refresh = app.ctl.send("frameStats 1")["refreshHz"]
     check("display refresh reported", refresh > 0, refresh)
@@ -594,7 +853,7 @@ def scroll_section(app: ReelApp) -> None:
     check("scroll has no QML warnings", not warnings, warnings)
 
 
-def search_section(app: ReelApp) -> None:
+def search_section(app: RilfinApp) -> None:
     wait_home(app)
     app.ctl.click("rail-search")
     app.ctl.wait_for(lambda s: s["screen"] == "search", 10,
@@ -619,7 +878,7 @@ def search_section(app: ReelApp) -> None:
                      description="search back")
 
 
-def settings_section(app: ReelApp) -> None:
+def settings_section(app: RilfinApp) -> None:
     wait_home(app)
     app.ctl.click("rail-settings")
     app.ctl.wait_for(lambda s: s["screen"] == "settings", 10,
@@ -651,6 +910,8 @@ def settings_section(app: ReelApp) -> None:
           and state["settings"]["preferredSubtitleLanguage"] == "eng",
           state["settings"])
 
+    app.ctl.send("wheel 0 -1 40")
+    time.sleep(0.6)
     app.ctl.click("cacheLimit128")
     state = app.ctl.wait_for(lambda s: s["settings"]["imageCacheLimitMb"] == 128,
                              10, description="cache limit")
@@ -663,7 +924,7 @@ def settings_section(app: ReelApp) -> None:
           state["settings"])
 
 
-def player_section(app: ReelApp) -> None:
+def player_section(app: RilfinApp) -> None:
     wait_home(app, 10)
     app.shot("phase4-final-home.png")
     # Use the hero button so this section does not depend on the hidden
@@ -688,7 +949,7 @@ def player_section(app: ReelApp) -> None:
                 lambda s: bool(s["player"]["hwdec"])
                 and bool(s["player"]["videoCodec"]), 15,
                 description="technical details")
-        except ReelControlError:
+        except RilfinControlError:
             pass
         check("hardware decode", bool(state["player"]["hwdec"]),
               state["player"]["hwdec"])
@@ -703,6 +964,57 @@ def player_section(app: ReelApp) -> None:
               not state["player"].get("skipButtonVisible"), state["player"])
     if not state["player"].get("trickplayAvailable"):
         check("no trickplay metadata still starts playback", state["player"]["active"])
+    check("single media source is reported",
+          len(state["player"].get("sourceOptions", [])) == 1
+          and state["player"].get("sourceIndex") == 0
+          and bool(state["player"].get("sourceLabel")),
+          (state["player"].get("sourceOptions"),
+           state["player"].get("sourceIndex"),
+           state["player"].get("sourceLabel")))
+    source_button = item_rect(app, "sourceButton")
+    check("single media source hides the version picker",
+          bool(source_button and not source_button.get("visible")),
+          source_button)
+    audio_devices = state["player"].get("audioDevices", [])
+    check("audio output devices are reported",
+          len(audio_devices) > 0 and bool(state["player"].get("audioDeviceLabel")),
+          (audio_devices, state["player"].get("audioDeviceLabel")))
+    if len(audio_devices) > 1:
+        device_button = item_rect(app, "audioDeviceButton")
+        check("audio output picker is visible", bool(device_button
+              and device_button.get("visible")), device_button)
+        app.ctl.click("audioDeviceButton")
+        state = app.ctl.wait_for(
+            lambda s: s.get("playerMenuAudioDevice") is True, 10,
+            description="audio output menu")
+        check("audio output menu opens", state.get("playerMenuAudioDevice"))
+        app.ctl.click("audioDeviceTrackItem0")
+        app.ctl.wait_for(
+            lambda s: s.get("playerMenuAudioDevice") is False, 10,
+            description="audio output menu close")
+    app.ctl.hover("playerOverlay")
+    time.sleep(0.3)
+    duration_rect = item_rect(app, "playerDurationLabel")
+    end_time_rect = item_rect(app, "playerTimeLabel")
+    seek_rect = item_rect(app, "seekBar")
+    help_rect = item_rect(app, "helpButton")
+    check("duration label is visible", bool(duration_rect and duration_rect.get("visible")),
+          duration_rect)
+    check("end time label is visible", bool(end_time_rect and end_time_rect.get("visible")),
+          end_time_rect)
+    if duration_rect and seek_rect:
+        check("duration sits at the end of the seek bar",
+              duration_rect["x"] >= seek_rect["x"] + seek_rect["width"] - 1,
+              (duration_rect, seek_rect))
+    if end_time_rect and help_rect:
+        check("end time sits beside the shortcuts icon",
+              end_time_rect["x"] >= help_rect["x"] + help_rect["width"] - 1,
+              (end_time_rect, help_rect))
+        check("end time is vertically aligned with the shortcuts icon",
+              abs((end_time_rect["y"] + end_time_rect["height"] / 2)
+                  - (help_rect["y"] + help_rect["height"] / 2)) < 2,
+              (end_time_rect, help_rect))
+        app.shot("m8-player-time-layout.png")
     app.ctl.wait_for(lambda s: s["player"]["position"] > 2, 20,
                      description="position")
     time.sleep(2)
@@ -768,7 +1080,414 @@ def player_section(app: ReelApp) -> None:
     check("no QML warnings", not warnings, warnings)
 
 
-def playback_parity_section(app: ReelApp) -> None:
+def up_next_section(app: RilfinApp) -> None:
+    wait_home(app, 10)
+    episode = find_episode_with_neighbors(app)
+    if episode is None:
+        check("episode with neighbours available for up next", False)
+        return
+    middle_id, _previous_id, next_id = episode
+
+    def start_middle() -> dict:
+        app.ctl.send(f"play {middle_id}")
+        return app.ctl.wait_for(
+            lambda s: s["player"]["active"] and not s["player"]["loading"]
+            and s["player"]["itemId"] == middle_id
+            and s["player"]["duration"] > 0
+            and s["player"]["hasNextEpisode"],
+            30, description="episode with neighbours")
+
+    state = start_middle()
+    duration = state["player"]["duration"]
+    check("up next episode has a duration", duration > 30, duration)
+    app.ctl.seek(max(0.0, duration - 25.0))
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["upNextVisible"], 30,
+        description="up next prompt")
+    remaining = state["player"]["duration"] - state["player"]["position"]
+    check("up next prompt appears before the end",
+          state["player"]["upNextVisible"], state["player"])
+    check("up next prompt appears around 20 s before the end",
+          5 <= remaining <= 21, (remaining, state["player"]["upNextSeconds"]))
+    check("up next countdown is positive",
+          state["player"]["upNextSeconds"] > 0, state["player"])
+    rect = item_rect(app, "upNextCard")
+    check("up next card is visible", bool(rect and rect.get("visible")), rect)
+    app.shot("m8-up-next.png")
+
+    app.ctl.hover("playerOverlay")
+    time.sleep(0.3)
+    app.ctl.click("playerPlayButton")
+    state = app.ctl.wait_for(lambda s: s["player"]["paused"], 10,
+                             description="paused with up next")
+    before = state["player"]["upNextSeconds"]
+    time.sleep(2)
+    after = app.ctl.state()["player"]["upNextSeconds"]
+    check("up next countdown pauses with playback", before == after,
+          (before, after))
+    app.ctl.click("playerPlayButton")
+    app.ctl.wait_for(lambda s: not s["player"]["paused"], 10,
+                     description="resumed with up next")
+
+    app.ctl.click("upNextPlayButton")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"]
+        and s["player"]["itemId"] == next_id,
+        30, description="play now advances")
+    check("play now starts the next episode",
+          state["player"]["itemId"] == next_id,
+          (next_id, state["player"]["itemId"]))
+
+    close_player(app)
+    state = start_middle()
+    app.ctl.seek(max(0.0, state["player"]["duration"] - 25.0))
+    app.ctl.wait_for(lambda s: s["player"]["upNextVisible"], 30,
+                     description="up next prompt for dismiss")
+    app.ctl.click("upNextDismissButton")
+    state = app.ctl.wait_for(
+        lambda s: not s["player"]["upNextVisible"], 10,
+        description="up next dismissed")
+    position_before = state["player"]["position"]
+    check("dismiss hides the prompt", not state["player"]["upNextVisible"],
+          state["player"])
+    time.sleep(1.5)
+    state = app.ctl.state()
+    check("dismiss keeps playback running",
+          state["player"]["active"]
+          and state["player"]["position"] > position_before,
+          (position_before, state["player"]["position"]))
+
+    app.ctl.seek(max(0.0, state["player"]["duration"] - 1.0))
+    state = app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
+                             description="dismissed playback ends")
+    check("dismiss prevents autoplay", state["player"]["itemId"] != next_id,
+          (next_id, state["player"]["itemId"]))
+
+    movies = find_movie_ids(app, 2)
+    if len(movies) < 2:
+        print("SKIP queued movie up next: fewer than two movies on the server")
+        return
+    app.ctl.queue(movies[:2])
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"]
+        and s["player"]["itemId"] == movies[0]
+        and s["player"]["duration"] > 0
+        and s["player"]["queueActive"], 30, description="queued movie playback")
+    app.ctl.seek(max(0.0, state["player"]["duration"] - 25.0))
+    state = app.ctl.wait_for(lambda s: s["player"]["upNextVisible"], 30,
+                             description="queued movie up next")
+    check("up next prompt appears for queued movies",
+          state["player"]["upNextVisible"], state["player"])
+    app.ctl.click("upNextPlayButton")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["itemId"] == movies[1] and s["player"]["active"],
+        30, description="queued movie advance")
+    check("play now advances a queued movie",
+          state["player"]["itemId"] == movies[1],
+          (movies[1], state["player"]["itemId"]))
+    close_player(app)
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("up next has no QML warnings", not warnings, warnings)
+
+
+def queue_modes_section(app: RilfinApp) -> None:
+    wait_home(app, 10)
+    movies = find_movie_ids(app, 2)
+    if len(movies) < 2:
+        print("SKIP queue modes: fewer than two movies on the server")
+        return
+    app.ctl.queue(movies[:2])
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"]
+        and s["player"]["itemId"] == movies[0]
+        and s["player"]["queueActive"] and s["player"]["duration"] > 0,
+        30, description="queue mode playback")
+    check("queue starts with repeat off and shuffle off",
+          state["player"]["repeatMode"] == "off"
+          and not state["player"]["shuffleEnabled"],
+          (state["player"]["repeatMode"], state["player"]["shuffleEnabled"]))
+    repeat_rect = item_rect(app, "repeatButton")
+    shuffle_rect = item_rect(app, "shuffleButton")
+    check("repeat and shuffle controls are visible",
+          bool(repeat_rect and repeat_rect.get("visible")
+               and shuffle_rect and shuffle_rect.get("visible")),
+          (repeat_rect, shuffle_rect))
+
+    app.ctl.click("repeatButton")
+    state = app.ctl.wait_for(lambda s: s["player"]["repeatMode"] == "all", 10,
+                             description="repeat all")
+    check("repeat all is applied", state["player"]["repeatMode"] == "all"
+          and "all" in state["player"]["repeatModeLabel"],
+          (state["player"]["repeatMode"], state["player"]["repeatModeLabel"]))
+    app.shot("m9-queue-modes.png")
+
+    app.ctl.seek(max(0.0, state["player"]["duration"] - 1.0))
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"]
+        and s["player"]["itemId"] == movies[1] and s["player"]["duration"] > 0,
+        30, description="repeat all first advance")
+    check("repeat all advances to the next item",
+          state["player"]["itemId"] == movies[1],
+          (movies[1], state["player"]["itemId"]))
+    app.ctl.seek(max(0.0, state["player"]["duration"] - 1.0))
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"]
+        and s["player"]["itemId"] == movies[0] and s["player"]["duration"] > 0,
+        30, description="repeat all wrap")
+    check("repeat all wraps to the first item",
+          state["player"]["itemId"] == movies[0],
+          (movies[0], state["player"]["itemId"]))
+
+    app.ctl.click("repeatButton")
+    state = app.ctl.wait_for(lambda s: s["player"]["repeatMode"] == "one", 10,
+                             description="repeat one")
+    check("repeat one is applied", state["player"]["repeatMode"] == "one",
+          state["player"]["repeatMode"])
+    app.ctl.seek(max(0.0, state["player"]["duration"] - 1.0))
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"]
+        and s["player"]["itemId"] == movies[0]
+        and s["player"]["position"] < 10,
+        30, description="repeat one restart")
+    check("repeat one restarts the current item",
+          state["player"]["itemId"] == movies[0]
+          and state["player"]["position"] < 10,
+          (state["player"]["itemId"], state["player"]["position"]))
+
+    app.ctl.click("repeatButton")
+    app.ctl.wait_for(lambda s: s["player"]["repeatMode"] == "off", 10,
+                     description="repeat off")
+    current_before = app.ctl.state()["player"]["itemId"]
+    app.ctl.click("shuffleButton")
+    state = app.ctl.wait_for(lambda s: s["player"]["shuffleEnabled"] is True, 10,
+                             description="shuffle on")
+    check("shuffle keeps the current item",
+          state["player"]["itemId"] == current_before,
+          (current_before, state["player"]["itemId"]))
+    app.ctl.click("shuffleButton")
+    app.ctl.wait_for(lambda s: s["player"]["shuffleEnabled"] is False, 10,
+                     description="shuffle off")
+
+    app.ctl.resize(960, 1056)
+    time.sleep(1.5)
+    repeat_rect = item_rect(app, "repeatButton")
+    shuffle_rect = item_rect(app, "shuffleButton")
+    check("compact layout hides repeat and shuffle",
+          bool(repeat_rect and not repeat_rect.get("visible")
+               and shuffle_rect and not shuffle_rect.get("visible")),
+          (repeat_rect, shuffle_rect))
+    app.ctl.resize(1920, 1080)
+    time.sleep(0.8)
+    close_player(app)
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("queue modes have no QML warnings", not warnings, warnings)
+
+
+def remote_subtitles_section(app: RilfinApp) -> None:
+    wait_home(app, 10)
+    movies = find_movie_ids(app, 1)
+    if not movies:
+        check("movie available for remote subtitles", False)
+        return
+    app.ctl.send(f"play {movies[0]}")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and not s["player"]["loading"]
+        and s["player"]["itemId"] == movies[0], 30,
+        description="remote subtitle playback")
+    app.ctl.hover("playerOverlay")
+    time.sleep(0.3)
+    app.ctl.click("subtitleButton")
+    state = app.ctl.wait_for(lambda s: s.get("playerMenuSubtitle") is True, 10,
+                             description="subtitle menu")
+    tracks = state["player"].get("subtitleTracks") or []
+    for _ in range(len(tracks) + 4):
+        app.ctl.key("Down")
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: s.get("playerMenuRemoteSubtitle") is True, 10,
+        description="remote subtitle menu")
+    check("remote subtitle search opens", state.get("playerMenuRemoteSubtitle"))
+    state = app.ctl.wait_for(
+        lambda s: not s["player"]["remoteSubtitlesLoading"], 30,
+        description="remote subtitle search result")
+    error = state["player"].get("remoteSubtitlesError") or ""
+    results = state["player"].get("remoteSubtitles") or []
+    check("remote subtitle search reports a result or a server error",
+          bool(error) or len(results) > 0, state["player"])
+    if error:
+        check("remote subtitle error is readable", len(error) > 10, error)
+    if results:
+        check("remote subtitle results carry ids and labels",
+              all(r.get("id") and r.get("label") for r in results),
+              results[:2])
+        check("remote subtitle results expose their language",
+              all("language" in r and "languageLabel" in r for r in results),
+              results[:2])
+        check("remote subtitle language is included in the label",
+              all(not r.get("languageLabel")
+                  or r["languageLabel"] in r["label"] for r in results),
+              results[:2])
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s.get("playerMenuRemoteSubtitle"), 10,
+                     description="remote subtitle menu close")
+    close_player(app)
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("remote subtitles have no QML warnings", not warnings, warnings)
+
+
+def subtitle_autoselect_section(app: RilfinApp) -> None:
+    found = find_episode_with_external_english(app)
+    if not found:
+        check("episode with external English subtitles available", False)
+        return
+    episode_id, episode_name = found
+
+    wait_home(app, 10)
+    app.ctl.click("rail-settings")
+    app.ctl.wait_for(lambda s: s["screen"] == "settings", 10,
+                     description="settings for subtitle auto-select")
+    time.sleep(0.6)
+    app.ctl.send("wheel 0 -1 15")
+    time.sleep(0.5)
+    app.ctl.click("preferredSubtitleField")
+    app.ctl.key("Home")
+    app.ctl.text("eng")
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["preferredSubtitleLanguage"] == "eng", 10,
+        description="subtitle language preference")
+    check("preferred subtitle language saves as eng",
+          state["settings"]["preferredSubtitleLanguage"] == "eng",
+          state["settings"]["preferredSubtitleLanguage"])
+
+    app.ctl.click("rail-home")
+    app.ctl.wait_for(lambda s: s["screen"] == "home", 10, description="home")
+    app.ctl.send(f"play {episode_id}")
+    state = app.ctl.wait_for(
+        lambda s: (s["player"]["active"] and not s["player"]["loading"]
+                   and s["player"]["itemId"] == episode_id
+                   and s["player"]["subtitleTrackIndex"] >= 0), 30,
+        description=f"auto-selected subtitle for {episode_name}")
+    index = state["player"]["subtitleTrackIndex"]
+    tracks = state["player"]["subtitleTracks"] or []
+    track = tracks[index] if 0 <= index < len(tracks) else {}
+    language = (track.get("language") or "").lower()
+    check("preferred English auto-selects a subtitle track",
+          index >= 0 and language.startswith("en"),
+          (episode_name, index, track))
+    close_player(app)
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("subtitle auto-select has no QML warnings", not warnings, warnings)
+
+
+def skip_segments_section(app: RilfinApp) -> None:
+    wait_home(app, 10)
+    app.ctl.click("rail-settings")
+    app.ctl.wait_for(lambda s: s["screen"] == "settings", 10, description="settings")
+    time.sleep(0.5)
+    app.ctl.send("wheel 0 -1 12")
+    time.sleep(0.6)
+    app.ctl.click("autoSkipSegmentsToggle")
+    state = app.ctl.wait_for(
+        lambda s: s["settings"]["autoSkipSegments"] is True, 10,
+        description="auto-skip enabled")
+    check("auto-skip setting enables", state["settings"]["autoSkipSegments"])
+    config_file = app.root / "config/rilfin/config.json"
+    persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
+    check("auto-skip setting persists", persisted.get("autoSkipSegments") is True,
+          persisted.get("autoSkipSegments"))
+    app.shot("m8-settings-auto-skip.png")
+
+    movies = find_movie_ids(app, 1)
+    if not movies:
+        check("movie available for auto-skip", False)
+        return
+    movie_id = movies[0]
+
+    def start_movie() -> dict:
+        app.ctl.send(f"play {movie_id}")
+        return app.ctl.wait_for(
+            lambda s: s["player"]["active"] and not s["player"]["loading"]
+            and s["player"]["itemId"] == movie_id
+            and s["player"]["duration"] > 0,
+            30, description="movie playback")
+
+    app.ctl.click("rail-home")
+    app.ctl.wait_for(lambda s: s["screen"] == "home", 10, description="home")
+    state = start_movie()
+    position = state["player"]["position"]
+    end = position + 6.0
+    app.ctl.segments([{
+        "Type": "Intro",
+        "StartTicks": int(max(0.0, position - 1.0) * 10_000_000),
+        "EndTicks": int(end * 10_000_000),
+    }])
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["position"] >= end - 0.5, 10,
+        description="auto-skip intro")
+    check("auto-skip seeks past the intro",
+          state["player"]["position"] >= end - 0.5,
+          (position, end, state["player"]["position"]))
+    check("auto-skipped segment hides the manual button",
+          not state["player"]["skipButtonVisible"], state["player"])
+    app.ctl.segments([])
+    close_player(app)
+
+    app.ctl.click("rail-settings")
+    app.ctl.wait_for(lambda s: s["screen"] == "settings", 10, description="settings")
+    time.sleep(0.5)
+    app.ctl.send("wheel 0 -1 12")
+    time.sleep(0.6)
+    app.ctl.click("autoSkipSegmentsToggle")
+    app.ctl.wait_for(lambda s: s["settings"]["autoSkipSegments"] is False, 10,
+                     description="auto-skip disabled")
+    app.ctl.click("rail-home")
+    app.ctl.wait_for(lambda s: s["screen"] == "home", 10, description="home")
+
+    state = start_movie()
+    position = state["player"]["position"]
+    end = position + 8.0
+    app.ctl.segments([{
+        "Type": "Intro",
+        "StartTicks": int(max(0.0, position - 1.0) * 10_000_000),
+        "EndTicks": int(end * 10_000_000),
+    }])
+    time.sleep(2)
+    state = app.ctl.state()
+    check("manual skip button appears when auto-skip is off",
+          state["player"]["skipButtonVisible"], state["player"])
+    check("playback does not jump with auto-skip off",
+          state["player"]["position"] < end,
+          (position, end, state["player"]["position"]))
+    app.ctl.click("skipSegmentButton")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["position"] >= end - 0.5, 10,
+        description="manual skip")
+    check("manual skip button seeks to the segment end",
+          state["player"]["position"] >= end - 0.5,
+          (end, state["player"]["position"]))
+    app.ctl.segments([])
+    close_player(app)
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("auto-skip has no QML warnings", not warnings, warnings)
+
+
+def playback_parity_section(app: RilfinApp) -> None:
     wait_home(app, 10)
 
     app.ctl.click("rail-settings")
@@ -845,7 +1564,7 @@ def playback_parity_section(app: ReelApp) -> None:
     app.ctl.wait_for(lambda s: s["settings"]["timeDisplay"] == "endsAt", 10,
                      description="time display default")
 
-    config_file = app.root / "config/reel/config.json"
+    config_file = app.root / "config/rilfin/config.json"
     persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
     check("quality setting persists", persisted.get("playbackQuality") == "480p-3",
           persisted.get("playbackQuality"))
@@ -1008,6 +1727,88 @@ def playback_parity_section(app: ReelApp) -> None:
                              10, description="subtitle delay reset")
     check("Shift+Z resets subtitle delay", abs(state["player"]["subtitleDelay"]) < 0.001,
           state["player"]["subtitleDelay"])
+
+    app.ctl.click("subtitleButton")
+    state = app.ctl.wait_for(lambda s: s.get("playerMenuSubtitle") is True, 10,
+                             description="subtitle menu for sync")
+    tracks = state["player"].get("subtitleTracks") or []
+    for _ in range(len(tracks) + 4):
+        app.ctl.key("Down")
+    app.ctl.key("Up")
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(lambda s: s.get("playerMenuSubtitleSync") is True, 10,
+                             description="subtitle sync menu")
+    check("subtitle sync menu opens", state.get("playerMenuSubtitleSync"))
+
+    for _ in range(3):
+        app.ctl.key("Down")
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"] - 10.0) < 0.01,
+                             10, description="sync offset later")
+    check("sync menu offsets subtitles later",
+          abs(state["player"]["subtitleDelay"] - 10.0) < 0.01,
+          state["player"]["subtitleDelay"])
+    check("sync offset reaches mpv",
+          abs(state["player"].get("mpvSubtitleDelay", 0) - 10.0) < 0.01,
+          state["player"].get("mpvSubtitleDelay"))
+    check("sync offset label is signed",
+          state["player"]["subtitleDelayLabel"] == "+10.0 s",
+          state["player"]["subtitleDelayLabel"])
+    pill = item_rect(app, "subtitleDelayPill")
+    check("subtitle delay pill is visible", bool(pill and pill.get("visible")), pill)
+
+    for _ in range(3):
+        app.ctl.key("Up")
+    app.ctl.key("Return")
+    app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"]) < 0.01, 10,
+                     description="sync offset reset")
+
+    for _ in range(3):
+        app.ctl.key("Up")
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"] + 10.0) < 0.01,
+                             10, description="sync offset earlier")
+    check("sync menu offsets subtitles earlier",
+          abs(state["player"]["subtitleDelay"] + 10.0) < 0.01,
+          state["player"]["subtitleDelay"])
+
+    for _ in range(3):
+        app.ctl.key("Down")
+    app.ctl.key("Return")
+    app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"]) < 0.01, 10,
+                     description="sync offset reset again")
+
+    for _ in range(6):
+        app.ctl.key("Down")
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: abs(s["player"]["subtitleSpeed"] - 1.01) < 0.0001, 10,
+        description="subtitle drift speed")
+    check("sync menu adjusts drift speed",
+          abs(state["player"]["subtitleSpeed"] - 1.01) < 0.0001,
+          state["player"]["subtitleSpeed"])
+    check("drift speed reaches mpv",
+          abs(state["player"].get("mpvSubtitleSpeed", 0) - 1.01) < 0.0001,
+          state["player"].get("mpvSubtitleSpeed"))
+
+    app.ctl.key("Up")
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: abs(s["player"]["subtitleSpeed"] - 1.0) < 0.0001, 10,
+        description="drift speed reset")
+    check("sync menu resets drift speed",
+          abs(state["player"]["subtitleSpeed"] - 1.0) < 0.0001,
+          state["player"]["subtitleSpeed"])
+
+    for _ in range(5):
+        app.ctl.key("Up")
+    app.ctl.key("Return")
+    app.ctl.wait_for(lambda s: abs(s["player"]["subtitleDelay"]) < 0.01, 10,
+                     description="sync offset final reset")
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s.get("playerMenuSubtitleSync"), 10,
+                     description="sync menu close")
+
     check("subtitle style is applied in the player",
           "Large" in state["player"]["subtitleStyleLabel"]
           and "Solid" in state["player"]["subtitleStyleLabel"]
@@ -1024,6 +1825,15 @@ def playback_parity_section(app: ReelApp) -> None:
           help_rect is not None
           and help_rect["x"] + help_rect["width"] <= state["width"],
           help_rect)
+    duration_rect = item_rect(app, "playerDurationLabel")
+    end_time_rect = item_rect(app, "playerTimeLabel")
+    check("narrow duration stays inside the window",
+          bool(duration_rect and duration_rect.get("visible")
+               and duration_rect["x"] + duration_rect["width"] <= state["width"]),
+          (duration_rect, state["width"]))
+    check("narrow layout hides the inline end time to avoid overflow",
+          bool(end_time_rect and not end_time_rect.get("visible")),
+          end_time_rect)
     check_menu_alignment(app, "narrow quality", "qualityButton", "qualityMenu")
     check_menu_alignment(app, "narrow speed", "speedButton", "speedMenu")
     app.ctl.click("speedButton")
@@ -1219,7 +2029,7 @@ def playback_parity_section(app: ReelApp) -> None:
     check("no QML warnings in playback parity", not warnings, warnings)
 
 
-def seekbar_section(app: ReelApp) -> None:
+def seekbar_section(app: RilfinApp) -> None:
     # Open a movie from a library so this works even when the rotating hero
     # happens to be a series (which needs an episode before playing).
     open_library(app, "English")
@@ -1307,13 +2117,13 @@ def seekbar_section(app: ReelApp) -> None:
     check("seek bar has no QML warnings", not warnings, warnings)
 
 
-def open_library(app: ReelApp, name: str) -> dict:
+def open_library(app: RilfinApp, name: str) -> dict:
     state = wait_home(app)
     library = next((item for item in state["libraries"] if item["name"] == name), None)
     if library is None and state["libraries"]:
         library = state["libraries"][0]
     if library is None:
-        raise ReelControlError("no libraries available")
+        raise RilfinControlError("no libraries available")
     app.ctl.click("rail-" + library["id"])
     app.ctl.wait_for(
         lambda s: s["library"]["id"] == library["id"]
@@ -1321,7 +2131,7 @@ def open_library(app: ReelApp, name: str) -> dict:
     return library
 
 
-def milestone3_section(app: ReelApp) -> None:
+def milestone3_section(app: RilfinApp) -> None:
     state = wait_home(app)
     time.sleep(5)
     state = app.ctl.state()
@@ -1466,20 +2276,20 @@ def milestone3_section(app: ReelApp) -> None:
     check("milestone 3 has no QML warnings", not warnings, warnings)
 
 
-def milestone32_section(app: ReelApp) -> None:
+def milestone32_section(app: RilfinApp) -> None:
     app.ctl.resize(1920, 1080)
     state = wait_home(app)
     time.sleep(5)
     state = app.ctl.state()
 
-    # Check library distinct icons
+    # Check library distinct icons. Anime Shows is hidden while it is empty,
+    # so only assert the libraries the server actually reports.
     lib_icons = {lib["name"]: lib["iconKind"] for lib in state.get("libraries", [])}
-    check("distinct library icons resolved",
-          lib_icons.get("Anime Shows") == "sparkle"
-          and lib_icons.get("Collections") == "stack"
-          and lib_icons.get("English") == "film-slate"
-          and lib_icons.get("Series") == "television-simple",
-          lib_icons)
+    icons_ok = (lib_icons.get("English") == "film-slate"
+                and lib_icons.get("Series") == "television-simple"
+                and lib_icons.get("Collections", "stack") == "stack"
+                and lib_icons.get("Anime Shows", "sparkle") == "sparkle")
+    check("distinct library icons resolved", icons_ok, lib_icons)
 
     # Check default Midnight theme tokens via state
     theme_state = state.get("theme", {})
@@ -1591,7 +2401,7 @@ def milestone32_section(app: ReelApp) -> None:
     check("icon picker updates library icon live",
           state.get("libraryIcons", {}).get(lib_id) == "popcorn",
           state.get("libraryIcons"))
-    config_file = app.root / "config/reel/config.json"
+    config_file = app.root / "config/rilfin/config.json"
     persisted = json.loads(config_file.read_text()) if config_file.exists() else {}
     check("icon picker persists in config.json",
           persisted.get("libraryIcons", {}).get(lib_id) == "popcorn",
@@ -1617,14 +2427,14 @@ def milestone32_section(app: ReelApp) -> None:
     check("milestone 3.2 has no QML warnings", not warnings, warnings)
 
 
-def images_section(app: ReelApp) -> None:
+def images_section(app: RilfinApp) -> None:
     state = wait_home(app, 10)
     app.ctl.resize(1920, 1080)
     time.sleep(3)
     state = app.ctl.state()
     if not state.get("exposed") or not state.get("windowActive"):
         print("SKIP visible artwork check: window is not visible/focused; "
-              "run this section with Reel on the active workspace")
+              "run this section with Rilfin on the active workspace")
         return
     stats = app.ctl.send("artworkStats")
     check("visible artwork rendered", stats.get("ok")
@@ -1638,7 +2448,7 @@ def images_section(app: ReelApp) -> None:
     app.ctl.send("framePump off")
 
 
-def ux_section(app: ReelApp) -> None:
+def ux_section(app: RilfinApp) -> None:
     wait_home(app)
     app.ctl.logout()
     app.ctl.wait_for(lambda s: not s["auth"]["authenticated"], 15,
@@ -1666,9 +2476,9 @@ def ux_section(app: ReelApp) -> None:
           app.ctl.state().get("focus"))
 
     app.ctl.click("usernameFieldInput")
-    app.ctl.send("text reel-user")
+    app.ctl.send("text rilfin-user")
     app.ctl.click("passwordFieldInput")
-    app.ctl.send("text reel-pass")
+    app.ctl.send("text rilfin-pass")
     app.ctl.click("usernameFieldInput")
     app.ctl.key("Tab")
     time.sleep(0.2)
@@ -1690,7 +2500,7 @@ def ux_section(app: ReelApp) -> None:
         app.ctl.click(field)
         app.ctl.key("Ctrl+A")
         app.ctl.key("Backspace")
-    app.ctl.login(os.environ["REEL_TEST_USER"], os.environ["REEL_TEST_PASS"])
+    app.ctl.login(*test_credentials())
     app.ctl.wait_for(lambda s: s["auth"]["authenticated"] and not s["detailVisible"],
                      45, 0.5, "home after login")
     time.sleep(2)
@@ -1715,7 +2525,7 @@ def ux_section(app: ReelApp) -> None:
           and search.get("role") == 42 and search.get("name") == "Search", search)
 
 
-def memory_section(app: ReelApp) -> None:
+def memory_section(app: RilfinApp) -> None:
     wait_home(app)
     app.ctl.resize(1920, 1080)
     time.sleep(3)
@@ -1751,21 +2561,359 @@ def memory_section(app: ReelApp) -> None:
           cache.get("trickplayCostKb") == 0, cache)
 
 
+
+def playlists_section(app: RilfinApp) -> None:
+    created: dict[str, str | None] = {"id": None}
+    try:
+        _playlists_section(app, created)
+    finally:
+        if created.get("id"):
+            server_delete_item(app, created["id"])
+
+
+def _playlists_section(app: RilfinApp, created: dict[str, str | None]) -> None:
+    state = wait_home(app)
+    libraries = state.get("libraries", [])
+    library = next((item for item in libraries if item.get("name") == "English"), None)
+    if library is None and libraries:
+        library = libraries[0]
+    check("playlists: library available", library is not None,
+          [item.get("name") for item in libraries])
+    if library is None:
+        return
+
+    app.ctl.click("rail-playlists")
+    state = app.ctl.wait_for(lambda s: s["screen"] == "playlists", 20,
+                             description="playlists screen")
+    check("playlists screen opens", state["screen"] == "playlists", state["screen"])
+    app.shot("m6-playlists.png")
+
+    name = f"Rilfin UI playlist {int(time.time())}"
+    app.ctl.click("newPlaylistButton")
+    time.sleep(0.5)
+    app.ctl.text(name)
+    app.ctl.click("createPlaylistButton")
+    state = app.ctl.wait_for(
+        lambda s: any(item["name"] == name for item in s["playlists"]["items"]),
+        25, description="playlist created")
+    created_item = next(item for item in state["playlists"]["items"]
+                        if item["name"] == name)
+    playlist_id = created_item["id"]
+    created["id"] = playlist_id
+    check("playlist created via UI", bool(playlist_id), created_item)
+    app.shot("m6-playlists-created.png")
+
+    app.ctl.click("tile-" + playlist_id)
+    state = app.ctl.wait_for(
+        lambda s: s["playlistVisible"]
+        and s["playlists"]["playlistId"] == playlist_id, 20,
+        description="playlist open")
+    check("new playlist is empty", state["playlists"]["entries"] == 0,
+          state["playlists"])
+    app.shot("m6-playlist-empty.png")
+    app.ctl.click("playlistBackButton")
+    app.ctl.wait_for(lambda s: not s["playlistVisible"], 10,
+                     description="playlist back")
+
+    app.ctl.click("rail-" + library["id"])
+    state = app.ctl.wait_for(
+        lambda s: s["library"]["id"] == library["id"]
+        and s["library"]["itemCount"] >= 2, 30, description="library for playlists")
+    item_ids = state["library"]["itemIds"][:2]
+    check("playlists: two library items", len(item_ids) == 2, item_ids)
+
+    for position, item_id in enumerate(item_ids):
+        if position > 0:
+            app.ctl.key("Right")
+            time.sleep(0.4)
+        app.ctl.key("Return")
+        app.ctl.wait_for(lambda s, item_id=item_id: s["detailVisible"]
+                         and s.get("detailItemId") == item_id, 20,
+                         description="detail for playlist add")
+        app.ctl.click("detailPlaylistButton")
+        time.sleep(0.6)
+        options = app.ctl.state()["playlists"]["items"]
+        option_index = next((index for index, option in enumerate(options)
+                             if option["id"] == playlist_id), -1)
+        check("playlist appears in add menu", option_index >= 0, options)
+        if position == 0:
+            app.shot("m6-add-to-playlist.png")
+        if option_index < 0:
+            app.ctl.key("Escape")
+            app.ctl.wait_for(lambda s: not s["detailVisible"], 10,
+                             description="detail back")
+            continue
+        app.ctl.click(f"addToPlaylistOption{option_index}")
+        time.sleep(1.0)
+        app.ctl.key("Escape")
+        app.ctl.wait_for(lambda s: not s["detailVisible"], 10,
+                         description="detail back after add")
+
+    app.ctl.click("rail-playlists")
+    app.ctl.wait_for(lambda s: s["screen"] == "playlists", 15,
+                     description="playlists screen again")
+    app.ctl.click("tile-" + playlist_id)
+    state = app.ctl.wait_for(
+        lambda s: s["playlistVisible"] and s["playlists"]["entries"] == 2, 25,
+        description="playlist entries")
+    check("playlist has two entries", state["playlists"]["entries"] == 2,
+          state["playlists"])
+    check("playlist entries are in order",
+          state["playlists"]["entryIds"] == item_ids,
+          (state["playlists"]["entryIds"], item_ids))
+
+    app.ctl.click("playlistPlayAllButton")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and s["player"]["queueActive"]
+        and s["player"]["queueCount"] == 2, 30, description="playlist playback")
+    check("play all starts the playlist queue",
+          state["player"]["queueActive"] and state["player"]["queueCount"] == 2,
+          state["player"])
+    check("queue starts at the first entry", state["player"]["queueIndex"] == 0,
+          state["player"]["queueIndex"])
+    app.ctl.wait_for(lambda s: s["player"]["position"] > 1, 25,
+                     description="queue playback position")
+    app.ctl.key("PageDown")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["queueIndex"] == 1
+        and s["player"]["itemId"] == item_ids[1], 30,
+        description="queue next")
+    check("queue advances to the next entry", state["player"]["queueIndex"] == 1,
+          state["player"])
+    app.ctl.key("Escape")
+    state = app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
+                             description="queue playback closed")
+    check("queue playback closes", not state["player"]["active"])
+    check("playlist screen remains open", state["playlistVisible"],
+          state["playlistVisible"])
+    app.shot("m6-playlist-after-playback.png")
+
+    app.ctl.resize(960, 1056)
+    time.sleep(1.5)
+    app.shot("m6-playlist-960.png")
+    app.ctl.resize(1920, 1080)
+    time.sleep(1.5)
+
+    app.ctl.click("playlistMoveDownButton")
+    state = app.ctl.wait_for(
+        lambda s: s["playlists"]["entryIds"][:2] == [item_ids[1], item_ids[0]],
+        25, description="playlist move down")
+    check("playlist move down", state["playlists"]["entryIds"][:2]
+          == [item_ids[1], item_ids[0]], state["playlists"]["entryIds"])
+
+    app.ctl.click("playlistMoveUpButton")
+    state = app.ctl.wait_for(
+        lambda s: s["playlists"]["entryIds"][:2] == item_ids, 25,
+        description="playlist move up")
+    check("playlist move up", state["playlists"]["entryIds"][:2] == item_ids,
+          state["playlists"]["entryIds"])
+
+    app.ctl.click("playlistRemoveButton")
+    state = app.ctl.wait_for(lambda s: s["playlists"]["entries"] == 1, 25,
+                             description="playlist remove")
+    check("playlist remove", state["playlists"]["entries"] == 1,
+          state["playlists"])
+    app.shot("m6-playlist-one-item.png")
+
+    app.ctl.click("playlistDeleteButton")
+    time.sleep(0.5)
+    app.ctl.click("confirmDeletePlaylistButton")
+    state = app.ctl.wait_for(
+        lambda s: not s["playlistVisible"]
+        and not any(item["id"] == playlist_id for item in s["playlists"]["items"]),
+        25, description="playlist delete")
+    check("playlist delete returns to the list", not state["playlistVisible"],
+          state["playlists"])
+    check("deleted playlist is gone",
+          not any(item["id"] == playlist_id for item in state["playlists"]["items"]),
+          state["playlists"]["items"])
+    created["id"] = None
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("playlists have no QML warnings", not warnings, warnings)
+
+
+
+
+def refresh_section(app: RilfinApp) -> None:
+    state = wait_home(app)
+    check("live updates are connected", state.get("live", {}).get("connected") is True,
+          state.get("live"))
+
+    home_revision = state["homeRevision"]
+    home_rows = state.get("homeRowCount", 0)
+    app.ctl.key("R")
+    try:
+        state = app.ctl.wait_for(lambda s: s["homeRevision"] > home_revision, 15,
+                                 description="home refresh")
+    except RilfinControlError:
+        app.ctl.click("rail-home")
+        time.sleep(0.5)
+        app.ctl.key("R")
+        state = app.ctl.wait_for(lambda s: s["homeRevision"] > home_revision, 15,
+                                 description="home refresh retry")
+    check("R refreshes Home", state["homeRevision"] > home_revision,
+          (home_revision, state["homeRevision"]))
+    check("Home refresh keeps the same rows",
+          state.get("homeRowCount", 0) == home_rows,
+          (home_rows, state.get("homeRowCount")))
+
+    library = next((item for item in state["libraries"] if item["name"] == "English"),
+                   state["libraries"][0] if state["libraries"] else None)
+    check("refresh: library available", library is not None)
+    if library is None:
+        return
+
+    app.ctl.click("rail-" + library["id"])
+    state = app.ctl.wait_for(
+        lambda s: s["library"]["id"] == library["id"]
+        and s["library"]["itemCount"] >= 3, 30, description="library for refresh")
+    initial_revision = state["library"]["revision"]
+    anchor_id = state["library"]["itemIds"][2]
+    app.ctl.key("Right")
+    app.ctl.key("Right")
+    state = app.ctl.wait_for(lambda s: s.get("libraryFocusIndex") == 2, 5,
+                             description="library focus")
+    check("library focus moved to the third tile",
+          state.get("libraryFocusIndex") == 2, state.get("libraryFocusIndex"))
+
+    app.ctl.click("libraryRefreshButton")
+    state = app.ctl.wait_for(
+        lambda s: s["library"]["revision"] > initial_revision, 20,
+        description="library refresh")
+    check("refresh button reloads the library",
+          state["library"]["revision"] > initial_revision,
+          (initial_revision, state["library"]["revision"]))
+    check("library focus survives refresh",
+          state.get("libraryFocusIndex") == 2, state.get("libraryFocusIndex"))
+    check("library titles survive refresh",
+          state["library"]["itemIds"][2] == anchor_id,
+          (state["library"]["itemIds"][:3], anchor_id))
+    app.shot("m7-library-refresh.png")
+
+    key_revision = state["library"]["revision"]
+    app.ctl.key("R")
+    state = app.ctl.wait_for(
+        lambda s: s["library"]["revision"] > key_revision, 20,
+        description="library R refresh")
+    check("R refreshes the library",
+          state["library"]["revision"] > key_revision,
+          (key_revision, state["library"]["revision"]))
+
+    app.ctl.key("Down")
+    time.sleep(0.5)
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: s["detailVisible"] and bool(s.get("detailItemId"))
+        and s.get("detailRevision", 0) > 0, 20,
+        description="detail for live refresh")
+    item_id = state["detailItemId"]
+    favorite = state.get("detailFavorite", False)
+    detail_revision = state["detailRevision"]
+    path = (f"/UserFavoriteItems/{item_id}?userId="
+            f"{server_config(app).get('userId', '')}")
+    changed = server_call(app, path, "DELETE" if favorite else "POST")
+    check("out-of-band user data change", changed, (item_id, favorite))
+    if changed:
+        try:
+            state = app.ctl.wait_for(
+                lambda s: s["detailRevision"] > detail_revision, 15,
+                description="detail live refresh")
+            check("live event refreshes the open detail",
+                  state["detailRevision"] > detail_revision,
+                  (detail_revision, state["detailRevision"]))
+        finally:
+            server_call(app, path, "POST" if favorite else "DELETE")
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s["detailVisible"], 20,
+                     description="detail back after refresh")
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("refresh has no QML warnings", not warnings, warnings)
+
+
+def collections_section(app: RilfinApp) -> None:
+    state = wait_home(app)
+    library = next((item for item in state.get("libraries", [])
+                    if item.get("collectionType") == "boxsets"), None)
+    if library is None:
+        print("SKIP collections: this server has no box set library")
+        return
+
+    app.ctl.click("rail-" + library["id"])
+    state = app.ctl.wait_for(
+        lambda s: s["library"]["id"] == library["id"]
+        and s["library"]["itemCount"] > 0, 30, description="collections library")
+    check("collections grid loaded", state["library"]["itemCount"] > 0,
+          state["library"])
+
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: s["detailVisible"] and s["detailType"] == "BoxSet"
+        and s["detailCollectionCount"] > 0, 30, description="box set detail")
+    check("box set detail loads its titles",
+          state["detailCollectionCount"] > 0, state["detailCollectionCount"])
+    check("box set play targets its first title", state["detailPlayEnabled"] is True,
+          state)
+    app.shot("m6-collection-detail.png")
+
+    first_item = state["detailCollectionIds"][0]
+    app.ctl.click("detailPlayButton")
+    state = app.ctl.wait_for(
+        lambda s: s["player"]["active"] and s["player"]["itemId"] == first_item,
+        30, description="box set playback")
+    check("box set play starts the first title", state["player"]["itemId"] == first_item,
+          state["player"]["itemId"])
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s["player"]["active"], 20,
+                     description="box set playback closed")
+    app.ctl.wait_for(lambda s: s["detailVisible"]
+                     and s["detailCollectionCount"] > 0, 20,
+                     description="box set detail restored")
+
+    app.ctl.key("Down")
+    time.sleep(0.5)
+    app.ctl.key("Return")
+    state = app.ctl.wait_for(
+        lambda s: s["detailVisible"] and s["detailItemId"] == first_item,
+        30, description="collection item detail")
+    check("collection title opens from the box set", state["detailItemId"] == first_item,
+          state["detailItemId"])
+    app.ctl.key("Escape")
+    app.ctl.wait_for(lambda s: not s["detailVisible"], 20,
+                     description="collection detail back")
+
+    warnings = [line for line in app.log_text().splitlines()
+                if ".qml" in line.lower()
+                and ("warning" in line.lower() or "error" in line.lower())]
+    check("collections have no QML warnings", not warnings, warnings)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("section", nargs="?", default="library",
                         choices=["library", "search", "settings", "player", "scroll",
                                  "focus", "mpris", "favorites", "seekbar", "milestone3",
                                  "milestone32", "memory", "ux", "images",
-                                 "playbackParity"])
+                                 "playbackParity", "playlists", "collections", "refresh",
+                                 "upNext", "skip", "queueModes", "remoteSubtitles",
+                                 "subtitleAutoSelect", "filters", "ratings"])
     parser.add_argument("--binary", type=Path,
-                        default=Path(os.environ.get("REEL_BINARY", DEFAULT_BINARY)))
+                        default=Path(os.environ.get("RILFIN_BINARY", DEFAULT_BINARY)))
     args = parser.parse_args()
 
-    app = ReelApp(args.binary)
+    app = RilfinApp(args.binary)
     try:
         if args.section == "library":
             library_section(app)
+        elif args.section == "filters":
+            filters_section(app)
+        elif args.section == "ratings":
+            ratings_section(app)
         elif args.section == "scroll":
             scroll_section(app)
         elif args.section == "focus":
@@ -1784,6 +2932,16 @@ def main() -> int:
             seekbar_section(app)
         elif args.section == "playbackParity":
             playback_parity_section(app)
+        elif args.section == "upNext":
+            up_next_section(app)
+        elif args.section == "skip":
+            skip_segments_section(app)
+        elif args.section == "queueModes":
+            queue_modes_section(app)
+        elif args.section == "remoteSubtitles":
+            remote_subtitles_section(app)
+        elif args.section == "subtitleAutoSelect":
+            subtitle_autoselect_section(app)
         elif args.section == "milestone3":
             milestone3_section(app)
         elif args.section == "milestone32":
@@ -1794,6 +2952,12 @@ def main() -> int:
             ux_section(app)
         elif args.section == "images":
             images_section(app)
+        elif args.section == "playlists":
+            playlists_section(app)
+        elif args.section == "collections":
+            collections_section(app)
+        elif args.section == "refresh":
+            refresh_section(app)
     finally:
         app.close()
 

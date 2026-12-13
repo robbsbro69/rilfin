@@ -1,5 +1,7 @@
 #include "homecontroller.h"
 
+#include <QDateTime>
+
 #include "apiclient.h"
 #include "configstore.h"
 
@@ -93,6 +95,11 @@ QString HomeController::errorMessage() const
 
 void HomeController::loadForUser(const QString &userId)
 {
+    loadInternal(userId, false);
+}
+
+void HomeController::loadInternal(const QString &userId, bool retain)
+{
     if (userId.isEmpty()) {
         clear();
         return;
@@ -104,22 +111,25 @@ void HomeController::loadForUser(const QString &userId)
     m_latestPending = 0;
     setLoading(false);
     setError(QString());
-    m_heroItems.clear();
-    setHeroMap({});
 
-    m_libraries.clear();
-    m_allLibraries.clear();
-    emit librariesChanged();
-    emit allLibrariesChanged();
-    emit libraryIconsChanged();
+    if (!retain) {
+        m_heroItems.clear();
+        setHeroMap({});
 
-    m_continueWatching.clear();
-    m_nextUp.clear();
-    m_favorites.clear();
-    m_latestRows.clear();
-    m_continueWatching.setLoading(true);
-    m_nextUp.setLoading(true);
-    m_favorites.setLoading(true);
+        m_libraries.clear();
+        m_allLibraries.clear();
+        emit librariesChanged();
+        emit allLibrariesChanged();
+        emit libraryIconsChanged();
+
+        m_continueWatching.clear();
+        m_nextUp.clear();
+        m_favorites.clear();
+        m_latestRows.clear();
+        m_continueWatching.setLoading(true);
+        m_nextUp.setLoading(true);
+        m_favorites.setLoading(true);
+    }
 
     beginRequest();
     beginRequest();
@@ -130,7 +140,7 @@ void HomeController::loadForUser(const QString &userId)
     viewsQuery.addQueryItem(QStringLiteral("userId"), userId);
     viewsQuery.addQueryItem(QStringLiteral("includeExternalContent"), QStringLiteral("false"));
     m_api->get(QStringLiteral("/UserViews"), viewsQuery,
-               [this, generation](const ApiClient::Response &response) {
+               [this, generation, retain](const ApiClient::Response &response) {
                    if (generation != m_generation) {
                        return;
                    }
@@ -172,8 +182,13 @@ void HomeController::loadForUser(const QString &userId)
                    emit allLibrariesChanged();
                    emit libraryIconsChanged();
 
+                   if (retain) {
+                       m_latestRows.syncLibraries(libraryIds);
+                   }
                    for (const auto &library : libraryIds) {
-                       MediaItemModel *model = m_latestRows.addRow(library.first, library.second);
+                       MediaItemModel *model = retain
+                           ? m_latestRows.modelAt(m_latestRows.indexOfLibrary(library.first))
+                           : m_latestRows.addRow(library.first, library.second);
                        ++m_latestPending;
                        beginRequest();
                        fetchLatest(generation, library.first, library.second);
@@ -268,8 +283,25 @@ void HomeController::clear()
 void HomeController::refresh()
 {
     if (!m_userId.isEmpty()) {
-        loadForUser(m_userId);
+        loadInternal(m_userId, false);
     }
+}
+
+void HomeController::refreshQuietly()
+{
+    if (!m_userId.isEmpty()) {
+        loadInternal(m_userId, true);
+    }
+}
+
+int HomeController::revision() const
+{
+    return m_revision;
+}
+
+qint64 HomeController::loadedAtMs() const
+{
+    return m_loadedAtMs;
 }
 
 void HomeController::refreshFavorites()
@@ -708,6 +740,9 @@ void HomeController::endRequest()
     --m_pendingRequests;
     if (m_pendingRequests == 0) {
         setLoading(false);
+        m_loadedAtMs = QDateTime::currentMSecsSinceEpoch();
+        ++m_revision;
+        emit revisionChanged();
         emit loaded();
     }
 }

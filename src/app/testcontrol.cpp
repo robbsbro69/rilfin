@@ -2,6 +2,7 @@
 
 #include "backend.h"
 #include "core/authmanager.h"
+#include "core/mediasegments.h"
 #include "core/playbackcontroller.h"
 #include "images/imageprovider.h"
 
@@ -29,6 +30,7 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QTimer>
 
 #include <cmath>
@@ -51,7 +53,7 @@ QString resolveSocketPath()
         runtime = QDir::tempPath();
     }
     return QDir(runtime).filePath(
-        QStringLiteral("reel-test-%1.sock").arg(QCoreApplication::applicationPid()));
+        QStringLiteral("rilfin-test-%1.sock").arg(QCoreApplication::applicationPid()));
 }
 
 int keyForName(const QString &name)
@@ -215,7 +217,7 @@ TestControl::~TestControl()
 
 bool TestControl::enabled()
 {
-    const QString value = qEnvironmentVariable("REEL_TEST_CONTROL").trimmed().toLower();
+    const QString value = qEnvironmentVariable("RILFIN_TEST_CONTROL").trimmed().toLower();
     return !value.isEmpty() && value != QStringLiteral("0") && value != QStringLiteral("false")
         && value != QStringLiteral("no");
 }
@@ -354,6 +356,14 @@ void TestControl::handleCommand(QLocalSocket *socket, const QString &line)
         reply = logoutCommand();
     } else if (command == QStringLiteral("play")) {
         reply = playCommand(argument);
+    } else if (command == QStringLiteral("queue")) {
+        reply = queueCommand(argument);
+    } else if (command == QStringLiteral("source")) {
+        reply = sourceCommand(argument);
+    } else if (command == QStringLiteral("seek")) {
+        reply = seekCommand(argument);
+    } else if (command == QStringLiteral("segments")) {
+        reply = segmentsCommand(argument);
     } else if (command == QStringLiteral("rect")) {
         reply = rectCommand(argument);
     } else {
@@ -897,6 +907,98 @@ QJsonObject TestControl::playCommand(const QString &itemId)
              { QStringLiteral("itemId"), itemId.trimmed() } };
 }
 
+QJsonObject TestControl::queueCommand(const QString &argument)
+{
+    if (!m_backend) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no backend") } };
+    }
+    QStringList items;
+    for (const QString &part : argument.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString item = part.trimmed();
+        if (!item.isEmpty()) {
+            items.append(item);
+        }
+    }
+    if (items.isEmpty()) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("queue needs item ids") } };
+    }
+    m_backend->player()->playQueue(items, 0);
+    return { { QStringLiteral("ok"), true },
+             { QStringLiteral("count"), items.size() } };
+}
+
+QJsonObject TestControl::sourceCommand(const QString &argument)
+{
+    if (!m_backend) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no backend") } };
+    }
+    bool ok = false;
+    const int index = argument.trimmed().toInt(&ok);
+    if (!ok || index < 0) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("source needs an index") } };
+    }
+    m_backend->player()->selectSource(index);
+    return { { QStringLiteral("ok"), true },
+             { QStringLiteral("index"), m_backend->player()->sourceIndex() } };
+}
+
+QJsonObject TestControl::seekCommand(const QString &argument)
+{
+    if (!m_backend) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no backend") } };
+    }
+    bool ok = false;
+    const double seconds = argument.trimmed().toDouble(&ok);
+    if (!ok || seconds < 0.0) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("seek needs seconds") } };
+    }
+    m_backend->player()->seekTo(seconds);
+    return { { QStringLiteral("ok"), true },
+             { QStringLiteral("position"), m_backend->player()->position() } };
+}
+
+QJsonObject TestControl::segmentsCommand(const QString &argument)
+{
+    if (!m_backend) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("no backend") } };
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(argument.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), parseError.errorString() } };
+    }
+
+    QJsonObject root;
+    if (document.isArray()) {
+        root.insert(QStringLiteral("Items"), document.array());
+    } else if (document.isObject()) {
+        const QJsonObject object = document.object();
+        if (object.contains(QStringLiteral("Items"))) {
+            root = object;
+        } else {
+            QJsonArray items;
+            items.append(object);
+            root.insert(QStringLiteral("Items"), items);
+        }
+    } else {
+        return { { QStringLiteral("ok"), false },
+                 { QStringLiteral("error"), QStringLiteral("segments needs JSON") } };
+    }
+
+    const QVector<MediaSegment> segments = parseMediaSegments(root);
+    m_backend->player()->setSegmentsForTest(segments);
+    return { { QStringLiteral("ok"), true },
+             { QStringLiteral("count"), segments.size() } };
+}
+
 QJsonObject TestControl::logoutCommand()
 {
     if (!m_backend) {
@@ -944,6 +1046,11 @@ QJsonObject TestControl::stateObject() const
     state.insert(QStringLiteral("screen"), win->property("activeSection").toString());
     state.insert(QStringLiteral("detailVisible"), win->property("detailVisible").toBool());
     state.insert(QStringLiteral("personVisible"), win->property("personVisible").toBool());
+    state.insert(QStringLiteral("playlistVisible"), win->property("playlistVisible").toBool());
+    state.insert(QStringLiteral("homeRevision"),
+                 m_backend ? m_backend->home()->revision() : 0);
+    state.insert(QStringLiteral("homeLoadedAtMs"),
+                 m_backend ? m_backend->home()->loadedAtMs() : 0);
     state.insert(QStringLiteral("focus"), focusDescription(win));
     state.insert(QStringLiteral("width"), win->width());
     state.insert(QStringLiteral("height"), win->height());
@@ -1027,11 +1134,19 @@ QJsonObject TestControl::stateObject() const
         scroll.insert(QStringLiteral("height"), homeFlick->height());
         state.insert(QStringLiteral("homeScroll"), scroll);
     }
+    if (QQuickItem *libraryScreenItem = findItem(QStringLiteral("libraryScreen"))) {
+        state.insert(QStringLiteral("libraryFocusIndex"),
+                     libraryScreenItem->property("focusIndex").toInt());
+        state.insert(QStringLiteral("libraryFiltersOpen"),
+                     libraryScreenItem->property("filterPanelOpen").toBool());
+    }
     if (QQuickItem *homeScreenItem = findItem(QStringLiteral("homeScreen"))) {
         state.insert(QStringLiteral("homeFocusRow"),
                      homeScreenItem->property("focusRow").toInt());
         state.insert(QStringLiteral("homeFocusIndex"),
                      homeScreenItem->property("focusIndex").toInt());
+        state.insert(QStringLiteral("homeRowCount"),
+                     homeScreenItem->property("focusableRows").toList().size());
     }
     if (QQuickItem *homeContent = findItem(QStringLiteral("homeContentScope"))) {
         state.insert(QStringLiteral("homeFocusActive"),
@@ -1053,8 +1168,16 @@ QJsonObject TestControl::stateObject() const
                      overlay->property("audioMenuOpen").toBool());
         state.insert(QStringLiteral("playerMenuSubtitle"),
                      overlay->property("subtitleMenuOpen").toBool());
+        state.insert(QStringLiteral("playerMenuRemoteSubtitle"),
+                     overlay->property("remoteSubtitleMenuOpen").toBool());
+        state.insert(QStringLiteral("playerMenuSubtitleSync"),
+                     overlay->property("subtitleSyncMenuOpen").toBool());
         state.insert(QStringLiteral("playerMenuQuality"),
                      overlay->property("qualityMenuOpen").toBool());
+        state.insert(QStringLiteral("playerMenuAudioDevice"),
+                     overlay->property("audioDeviceMenuOpen").toBool());
+        state.insert(QStringLiteral("playerMenuSource"),
+                     overlay->property("sourceMenuOpen").toBool());
         state.insert(QStringLiteral("playerMenuSpeed"),
                      overlay->property("speedMenuOpen").toBool());
         state.insert(QStringLiteral("playerMenuAspect"),
@@ -1070,7 +1193,11 @@ QJsonObject TestControl::stateObject() const
     } else {
         state.insert(QStringLiteral("playerMenuAudio"), false);
         state.insert(QStringLiteral("playerMenuSubtitle"), false);
+        state.insert(QStringLiteral("playerMenuRemoteSubtitle"), false);
+        state.insert(QStringLiteral("playerMenuSubtitleSync"), false);
         state.insert(QStringLiteral("playerMenuQuality"), false);
+        state.insert(QStringLiteral("playerMenuAudioDevice"), false);
+        state.insert(QStringLiteral("playerMenuSource"), false);
         state.insert(QStringLiteral("playerMenuSpeed"), false);
         state.insert(QStringLiteral("playerMenuAspect"), false);
         state.insert(QStringLiteral("playerMenuChapter"), false);
@@ -1112,6 +1239,12 @@ QJsonObject TestControl::stateObject() const
         playback.insert(QStringLiteral("qualityLabel"), player->qualityLabel());
         playback.insert(QStringLiteral("qualityOptions"),
                         QJsonArray::fromVariantList(player->qualityOptions()));
+        playback.insert(QStringLiteral("hasMultipleSources"),
+                        player->hasMultipleSources());
+        playback.insert(QStringLiteral("sourceOptions"),
+                        QJsonArray::fromVariantList(player->sourceOptions()));
+        playback.insert(QStringLiteral("sourceIndex"), player->sourceIndex());
+        playback.insert(QStringLiteral("sourceLabel"), player->sourceLabel());
         playback.insert(QStringLiteral("playMethod"), player->playMethod());
         playback.insert(QStringLiteral("transcoded"), player->isTranscoded());
         playback.insert(QStringLiteral("sourceBitrate"), player->sourceBitrate());
@@ -1124,6 +1257,10 @@ QJsonObject TestControl::stateObject() const
         playback.insert(QStringLiteral("audioPassthrough"), player->audioPassthrough());
         playback.insert(QStringLiteral("audioExclusive"), player->audioExclusive());
         playback.insert(QStringLiteral("audioOutputMode"), player->audioOutputMode());
+        playback.insert(QStringLiteral("audioDevices"),
+                        QJsonArray::fromVariantList(player->audioDevices()));
+        playback.insert(QStringLiteral("audioDevice"), player->audioDevice());
+        playback.insert(QStringLiteral("audioDeviceLabel"), player->audioDeviceLabel());
         playback.insert(QStringLiteral("hdrToneMapping"), player->hdrToneMapping());
         playback.insert(QStringLiteral("hdrToneMappingLabel"),
                         player->hdrToneMappingLabel());
@@ -1132,10 +1269,21 @@ QJsonObject TestControl::stateObject() const
         playback.insert(QStringLiteral("videoRangeLabel"), player->videoRangeLabel());
         playback.insert(QStringLiteral("hdrActive"), player->isHdrActive());
         playback.insert(QStringLiteral("subtitleDelay"), player->subtitleDelay());
+        playback.insert(QStringLiteral("subtitleDelayLabel"), player->subtitleDelayLabel());
+        playback.insert(QStringLiteral("subtitleSpeed"), player->subtitleSpeed());
+        playback.insert(QStringLiteral("subtitleSpeedLabel"), player->subtitleSpeedLabel());
         playback.insert(QStringLiteral("subtitleSize"), player->subtitleSize());
         playback.insert(QStringLiteral("subtitleBackground"), player->subtitleBackground());
         playback.insert(QStringLiteral("subtitlePosition"), player->subtitlePosition());
         playback.insert(QStringLiteral("subtitleStyleLabel"), player->subtitleStyleLabel());
+        playback.insert(QStringLiteral("remoteSubtitlesLoading"),
+                        player->isRemoteSubtitlesLoading());
+        playback.insert(QStringLiteral("remoteSubtitlesError"),
+                        player->remoteSubtitlesError());
+        playback.insert(QStringLiteral("remoteSubtitleLanguage"),
+                        player->remoteSubtitleLanguage());
+        playback.insert(QStringLiteral("remoteSubtitles"),
+                        QJsonArray::fromVariantList(player->remoteSubtitles()));
         playback.insert(QStringLiteral("chapters"),
                         QJsonArray::fromVariantList(player->chapters()));
         playback.insert(QStringLiteral("currentChapter"), player->currentChapter());
@@ -1148,8 +1296,15 @@ QJsonObject TestControl::stateObject() const
         playback.insert(QStringLiteral("hasPreviousEpisode"),
                         player->hasPreviousEpisode());
         playback.insert(QStringLiteral("hasNextEpisode"), player->hasNextEpisode());
+        playback.insert(QStringLiteral("queueActive"), player->isQueueActive());
+        playback.insert(QStringLiteral("queueIndex"), player->queueIndex());
+        playback.insert(QStringLiteral("queueCount"), player->queueCount());
+        playback.insert(QStringLiteral("repeatMode"), player->repeatMode());
+        playback.insert(QStringLiteral("repeatModeLabel"), player->repeatModeLabel());
+        playback.insert(QStringLiteral("shuffleEnabled"), player->shuffleEnabled());
         playback.insert(QStringLiteral("error"), player->errorMessage());
         playback.insert(QStringLiteral("upNextVisible"), player->isUpNextVisible());
+        playback.insert(QStringLiteral("upNextSeconds"), player->upNextSeconds());
         playback.insert(QStringLiteral("skipButtonVisible"), player->isSkipButtonVisible());
         playback.insert(QStringLiteral("skipLabel"), player->skipLabel());
         playback.insert(QStringLiteral("segmentCount"), player->segmentCount());
@@ -1161,6 +1316,20 @@ QJsonObject TestControl::stateObject() const
         playback.insert(QStringLiteral("audioTracks"), tracksToJson(player->audioTracks()));
         playback.insert(QStringLiteral("subtitleTracks"),
                         tracksToJson(player->subtitleTracks()));
+        if (QQuickItem *video = findItem(QStringLiteral("mpvVideo"))) {
+            QVariant mpvDelay;
+            QVariant mpvSpeed;
+            QMetaObject::invokeMethod(video, "getProperty",
+                                      Q_RETURN_ARG(QVariant, mpvDelay),
+                                      Q_ARG(QString, QStringLiteral("sub-delay")));
+            QMetaObject::invokeMethod(video, "getProperty",
+                                      Q_RETURN_ARG(QVariant, mpvSpeed),
+                                      Q_ARG(QString, QStringLiteral("sub-speed")));
+            playback.insert(QStringLiteral("mpvSubtitleDelay"),
+                            QJsonValue::fromVariant(mpvDelay));
+            playback.insert(QStringLiteral("mpvSubtitleSpeed"),
+                            QJsonValue::fromVariant(mpvSpeed));
+        }
         state.insert(QStringLiteral("player"), playback);
 
         QJsonObject account;
@@ -1177,6 +1346,45 @@ QJsonObject TestControl::stateObject() const
             libraries.append(QJsonObject::fromVariantMap(value.toMap()));
         }
         state.insert(QStringLiteral("libraries"), libraries);
+
+        QJsonObject live;
+        live.insert(QStringLiteral("connected"), m_backend->liveUpdates()->isConnected());
+        live.insert(QStringLiteral("error"), m_backend->liveUpdates()->errorMessage());
+        state.insert(QStringLiteral("live"), live);
+
+        PlaylistController *playlists = m_backend->playlists();
+        QJsonObject playlistState;
+        playlistState.insert(QStringLiteral("count"), playlists->playlists()->count());
+        playlistState.insert(QStringLiteral("entries"), playlists->entries()->count());
+        playlistState.insert(QStringLiteral("loading"), playlists->isLoading());
+        playlistState.insert(QStringLiteral("entriesLoading"), playlists->isEntriesLoading());
+        playlistState.insert(QStringLiteral("playlistId"), playlists->playlistId());
+        playlistState.insert(QStringLiteral("playlistName"), playlists->playlistName());
+        playlistState.insert(QStringLiteral("error"), playlists->errorMessage());
+        playlistState.insert(QStringLiteral("revision"), playlists->revision());
+        playlistState.insert(QStringLiteral("loadedAtMs"), playlists->loadedAtMs());
+        QJsonArray playlistItems;
+        for (const MediaItem &item : playlists->playlists()->items()) {
+            QJsonObject entry;
+            entry.insert(QStringLiteral("id"), item.id);
+            entry.insert(QStringLiteral("name"), item.name);
+            entry.insert(QStringLiteral("count"), item.childCount);
+            entry.insert(QStringLiteral("imageItemId"),
+                         item.posterItemId.isEmpty() ? item.primaryItemId : item.posterItemId);
+            entry.insert(QStringLiteral("imageTag"),
+                         item.posterTag.isEmpty() ? item.primaryTag : item.posterTag);
+            playlistItems.append(entry);
+        }
+        playlistState.insert(QStringLiteral("items"), playlistItems);
+        QJsonArray entryIds;
+        QJsonArray entryPlaylistItemIds;
+        for (const MediaItem &item : playlists->entries()->items()) {
+            entryIds.append(item.id);
+            entryPlaylistItemIds.append(item.playlistItemId);
+        }
+        playlistState.insert(QStringLiteral("entryIds"), entryIds);
+        playlistState.insert(QStringLiteral("entryPlaylistItemIds"), entryPlaylistItemIds);
+        state.insert(QStringLiteral("playlists"), playlistState);
         QJsonArray allLibraries;
         for (const QVariant &value : m_backend->home()->allLibraries()) {
             allLibraries.append(QJsonObject::fromVariantMap(value.toMap()));
@@ -1213,8 +1421,12 @@ QJsonObject TestControl::stateObject() const
                      detail.value(QStringLiteral("name")).toString());
         state.insert(QStringLiteral("detailPlayLabel"),
                      m_backend->detail()->playLabel());
+        state.insert(QStringLiteral("detailPlayEnabled"),
+                     m_backend->detail()->playEnabled());
         state.insert(QStringLiteral("detailFavorite"),
                      m_backend->detail()->isFavorite());
+        state.insert(QStringLiteral("detailRatingState"),
+                     m_backend->detail()->ratingState());
         state.insert(QStringLiteral("detailError"),
                      m_backend->detail()->errorMessage());
         const QVariantList cast = m_backend->detail()->item()
@@ -1226,6 +1438,17 @@ QJsonObject TestControl::stateObject() const
         state.insert(QStringLiteral("detailCast"), castState);
         state.insert(QStringLiteral("detailSimilarCount"),
                      m_backend->detail()->similar()->count());
+        state.insert(QStringLiteral("detailCollectionCount"),
+                     m_backend->detail()->collectionItems()->count());
+        QJsonArray collectionIds;
+        for (const MediaItem &item : m_backend->detail()->collectionItems()->items()) {
+            collectionIds.append(item.id);
+        }
+        state.insert(QStringLiteral("detailCollectionIds"), collectionIds);
+        state.insert(QStringLiteral("detailRevision"),
+                     m_backend->detail()->revision());
+        state.insert(QStringLiteral("detailLoadedAtMs"),
+                     m_backend->detail()->loadedAtMs());
         state.insert(QStringLiteral("detailSeasonCount"),
                      m_backend->detail()->seasons().size());
         state.insert(QStringLiteral("detailEpisodeCount"),
@@ -1267,6 +1490,10 @@ QJsonObject TestControl::stateObject() const
         libraryState.insert(QStringLiteral("filter"), m_backend->library()->filter());
         libraryState.insert(QStringLiteral("totalCount"),
                             m_backend->library()->totalCount());
+        libraryState.insert(QStringLiteral("loading"),
+                            m_backend->library()->isLoading());
+        libraryState.insert(QStringLiteral("loadingMore"),
+                            m_backend->library()->isLoadingMore());
         libraryState.insert(QStringLiteral("itemCount"),
                             m_backend->library()->items()->count());
         QJsonArray itemIds;
@@ -1274,8 +1501,36 @@ QJsonObject TestControl::stateObject() const
             itemIds.append(m_backend->library()->items()->itemIdAt(i));
         }
         libraryState.insert(QStringLiteral("itemIds"), itemIds);
+        libraryState.insert(QStringLiteral("revision"),
+                            m_backend->library()->revision());
+        libraryState.insert(QStringLiteral("loadedAtMs"),
+                            m_backend->library()->loadedAtMs());
         libraryState.insert(QStringLiteral("error"),
                             m_backend->library()->errorMessage());
+        libraryState.insert(QStringLiteral("filtersActive"),
+                            m_backend->library()->filtersActive());
+        libraryState.insert(QStringLiteral("activeFilterCount"),
+                            m_backend->library()->activeFilterCount());
+        libraryState.insert(QStringLiteral("minCommunityRating"),
+                            m_backend->library()->minCommunityRating());
+        libraryState.insert(QStringLiteral("availableGenres"),
+                            QJsonArray::fromStringList(m_backend->library()->availableGenres()));
+        libraryState.insert(QStringLiteral("availableYears"),
+                            QJsonArray::fromStringList(m_backend->library()->availableYears()));
+        libraryState.insert(QStringLiteral("availableTags"),
+                            QJsonArray::fromStringList(m_backend->library()->availableTags()));
+        libraryState.insert(QStringLiteral("availableOfficialRatings"),
+                            QJsonArray::fromStringList(
+                                m_backend->library()->availableOfficialRatings()));
+        libraryState.insert(QStringLiteral("selectedGenres"),
+                            QJsonArray::fromStringList(m_backend->library()->selectedGenres()));
+        libraryState.insert(QStringLiteral("selectedYears"),
+                            QJsonArray::fromStringList(m_backend->library()->selectedYears()));
+        libraryState.insert(QStringLiteral("selectedTags"),
+                            QJsonArray::fromStringList(m_backend->library()->selectedTags()));
+        libraryState.insert(QStringLiteral("selectedOfficialRatings"),
+                            QJsonArray::fromStringList(
+                                m_backend->library()->selectedOfficialRatings()));
         state.insert(QStringLiteral("library"), libraryState);
 
         QJsonObject searchState;
@@ -1302,6 +1557,8 @@ QJsonObject TestControl::stateObject() const
                              m_backend->settings()->playbackQuality());
         settingsState.insert(QStringLiteral("directPlayOnly"),
                              m_backend->settings()->directPlayOnly());
+        settingsState.insert(QStringLiteral("autoSkipSegments"),
+                             m_backend->settings()->autoSkipSegments());
         settingsState.insert(QStringLiteral("audioPassthrough"),
                              m_backend->settings()->audioPassthrough());
         settingsState.insert(QStringLiteral("audioExclusive"),

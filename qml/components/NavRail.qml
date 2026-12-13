@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 Item {
     id: root
@@ -65,7 +65,8 @@ Item {
         const top = [
             { id: "home", label: qsTr("Home"), icon: "home" },
             { id: "search", label: qsTr("Search"), icon: "search" },
-            { id: "favorites", label: qsTr("Favorites"), icon: "heart" }
+            { id: "favorites", label: qsTr("Favorites"), icon: "heart" },
+            { id: "playlists", label: qsTr("Playlists"), icon: "playlist" }
         ]
         const libs = []
         for (let i = 0; i < root.libraries.length; ++i) {
@@ -166,7 +167,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Theme.brandMarkSize
                     height: Theme.brandMarkSize
-                    source: "image://icon/reel-mark/" + Theme.accent.toString().substring(1)
+                    source: "image://icon/rilfin-mark/" + Theme.accent.toString().substring(1)
                     sourceSize.width: Theme.brandMarkSize
                     sourceSize.height: Theme.brandMarkSize
                     fillMode: Image.PreserveAspectFit
@@ -175,7 +176,7 @@ Item {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Reel")
+                    text: qsTr("Rilfin")
                     color: Theme.textPrimary
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.titleSize
@@ -188,7 +189,7 @@ Item {
                 anchors.centerIn: parent
                 width: Theme.brandMarkSize
                 height: Theme.brandMarkSize
-                source: "image://icon/reel-mark/" + Theme.accent.toString().substring(1)
+                source: "image://icon/rilfin-mark/" + Theme.accent.toString().substring(1)
                 sourceSize.width: Theme.brandMarkSize
                 sourceSize.height: Theme.brandMarkSize
                 fillMode: Image.PreserveAspectFit

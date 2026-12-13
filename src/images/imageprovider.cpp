@@ -21,7 +21,7 @@ namespace {
 int primaryCacheBudgetKb()
 {
     bool ok = false;
-    const int value = qEnvironmentVariableIntValue("REEL_IMAGE_CACHE_KB", &ok);
+    const int value = qEnvironmentVariableIntValue("RILFIN_IMAGE_CACHE_KB", &ok);
     if (!ok) {
         return 4 * 1024;
     }
@@ -268,7 +268,7 @@ QQuickImageResponse *JellyfinImageProvider::requestImageResponse(const QString &
         : buildImageUrl(auth.serverUrl, itemId, imageType, imageIndex, width, height,
                         quality, tag);
     const QByteArray authorization = ApiClient::makeAuthorizationHeader(
-        auth.deviceId, auth.token, QStringLiteral(REEL_VERSION));
+        auth.deviceId, auth.token, QStringLiteral(RILFIN_VERSION));
     const quint64 requestId = m_nextRequestId.fetch_add(1);
     m_requests.fetch_add(1);
 

@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import Reel
+import Rilfin
 
 Window {
     id: root
@@ -13,7 +13,7 @@ Window {
     minimumHeight: miniPlayer ? Theme.miniPlayerMinHeight : Theme.windowMinimumHeight
     visible: true
     color: Theme.background
-    title: qsTr("Reel")
+    title: qsTr("Rilfin")
 
     Binding {
         target: Theme
@@ -80,10 +80,46 @@ Window {
     property string detailReturnSection: "home"
     property bool personVisible: false
     property string personId: ""
+    property bool playlistVisible: false
+    property string playlistId: ""
+    property string playlistName: ""
 
     property string pendingLibraryId: ""
     property string pendingLibraryName: ""
     property string pendingLibraryCollectionType: ""
+    property double lastAutoRefreshMs: 0
+
+    function refreshIfStale(force) {
+        if (!app.auth.authenticated || app.player.active) {
+            return
+        }
+        const now = Date.now()
+        if (!force && now - lastAutoRefreshMs < 30000) {
+            return
+        }
+        lastAutoRefreshMs = now
+        if (root.detailVisible) {
+            if (now - app.detail.loadedAtMs > 30000) {
+                app.detail.refresh()
+            }
+        } else if (root.playlistVisible) {
+            if (now - app.playlists.loadedAtMs > 30000) {
+                app.playlists.reloadEntries()
+            }
+        } else if (root.playlistsVisible) {
+            if (now - app.playlists.loadedAtMs > 30000) {
+                app.playlists.refresh()
+            }
+        } else if (root.isLibrarySection(root.activeSection)) {
+            if (now - app.library.loadedAtMs > 30000) {
+                app.library.refreshQuietly()
+            }
+        } else if (root.homeVisible || root.favoritesVisible) {
+            if (now - app.home.loadedAtMs > 30000) {
+                app.home.refreshQuietly()
+            }
+        }
+    }
 
     function toggleMiniPlayer() {
         if (root.visibility === Window.FullScreen) {
@@ -117,6 +153,7 @@ Window {
 
     readonly property bool homeVisible: activeSection === "home"
     readonly property bool favoritesVisible: activeSection === "favorites"
+    readonly property bool playlistsVisible: activeSection === "playlists"
 
     function isLibrarySection(section) {
         const libraries = app.home.libraries
@@ -162,7 +199,18 @@ Window {
             root.detailVisible = false
             app.detail.clear()
         }
+        if (root.playlistVisible) {
+            root.playlistVisible = false
+        }
         root.activeSection = section
+        if (section === "playlists") {
+            Qt.callLater(function() {
+                if (playlistsLoader.item) {
+                    playlistsLoader.item.focusContent()
+                }
+            })
+            return
+        }
         if (section === "search") {
             Qt.callLater(function() {
                 if (searchLoader.item) {
@@ -202,6 +250,35 @@ Window {
                 })
             }
         }
+    }
+
+    function openPlaylist(playlistId, playlistName) {
+        if (!playlistId) {
+            return
+        }
+        root.playlistId = playlistId
+        root.playlistName = playlistName
+        app.playlists.loadPlaylist(playlistId, playlistName)
+        root.playlistVisible = true
+        Qt.callLater(function() {
+            if (playlistLoader.item) {
+                playlistLoader.item.forceActiveFocus()
+            }
+        })
+    }
+
+    function closePlaylist() {
+        if (!root.playlistVisible) {
+            return
+        }
+        root.playlistVisible = false
+        root.playlistId = ""
+        root.playlistName = ""
+        Qt.callLater(function() {
+            if (playlistsLoader.item) {
+                playlistsLoader.item.restoreFocus()
+            }
+        })
     }
 
     function openDetail(itemId) {
@@ -255,7 +332,19 @@ Window {
         }
         root.detailVisible = false
         app.detail.clear()
-        if (root.activeSection === "search") {
+        if (root.playlistVisible) {
+            Qt.callLater(function() {
+                if (playlistLoader.item) {
+                    playlistLoader.item.restoreFocus()
+                }
+            })
+        } else if (root.activeSection === "playlists") {
+            Qt.callLater(function() {
+                if (playlistsLoader.item) {
+                    playlistsLoader.item.restoreFocus()
+                }
+            })
+        } else if (root.activeSection === "search") {
             Qt.callLater(function() {
                 if (searchLoader.item) {
                     searchLoader.item.restoreFocus()
@@ -315,6 +404,14 @@ Window {
                 if (favoritesLoader.item) {
                     favoritesLoader.item.restoreFocus()
                 }
+            } else if (playlistVisible) {
+                if (playlistLoader.item) {
+                    playlistLoader.item.restoreFocus()
+                }
+            } else if (playlistsVisible) {
+                if (playlistsLoader.item) {
+                    playlistsLoader.item.restoreFocus()
+                }
             } else if (activeSection === "search") {
                 if (searchLoader.item) {
                     searchLoader.item.restoreFocus()
@@ -334,6 +431,7 @@ Window {
     onActiveChanged: {
         if (active) {
             ensureCurrentFocus()
+            refreshIfStale(false)
         }
     }
 
@@ -440,6 +538,42 @@ Window {
             }
 
             Loader {
+                id: playlistsLoader
+
+                anchors.fill: parent
+                active: root.playlistsVisible && !root.detailVisible && !root.playlistVisible
+                onLoaded: {
+                    if (item) {
+                        item.focusContent()
+                    }
+                }
+                sourceComponent: PlaylistsScreen {
+                    suspended: app.player.active
+                    onRequestRailFocus: navRail.focusCurrent()
+                    onPlaylistActivated: (playlistId, playlistName) =>
+                        root.openPlaylist(playlistId, playlistName)
+                }
+            }
+
+            Loader {
+                id: playlistLoader
+
+                anchors.fill: parent
+                active: app.auth.authenticated && root.playlistVisible && !root.detailVisible
+                onLoaded: {
+                    if (item) {
+                        item.forceActiveFocus()
+                    }
+                }
+                sourceComponent: PlaylistScreen {
+                    controller: app.playlists
+                    suspended: app.player.active
+                    onBackRequested: root.closePlaylist()
+                    onItemActivated: (itemId) => root.openDetail(itemId)
+                }
+            }
+
+            Loader {
                 id: settingsLoader
 
                 anchors.fill: parent
@@ -511,8 +645,13 @@ Window {
 
         function onAuthenticatedChanged() {
             if (app.auth.authenticated) {
+                root.playlistVisible = false
                 root.activeSection = "home"
                 Qt.callLater(homeScreen.focusContent)
+            } else {
+                root.playlistVisible = false
+                root.playlistId = ""
+                root.playlistName = ""
             }
         }
     }
@@ -544,6 +683,14 @@ Window {
                     if (settingsLoader.item) {
                         settingsLoader.item.focusFirst()
                     }
+                } else if (root.playlistVisible) {
+                    if (playlistLoader.item) {
+                        playlistLoader.item.restoreFocus()
+                    }
+                } else if (root.playlistsVisible) {
+                    if (playlistsLoader.item) {
+                        playlistsLoader.item.restoreFocus()
+                    }
                 } else if (root.isLibrarySection(root.activeSection)) {
                     if (libraryLoader.item) {
                         libraryLoader.item.restoreFocus()
@@ -571,6 +718,27 @@ Window {
     Component.onCompleted: {
         if (app.auth.authenticated) {
             Qt.callLater(homeScreen.focusContent)
+        }
+    }
+
+    Connections {
+        target: app.playlists
+
+        function onPlaylistChanged() {
+            if (root.playlistVisible && app.playlists.playlistId === "") {
+                root.closePlaylist()
+            }
+        }
+    }
+
+    Timer {
+        interval: 30000
+        repeat: true
+        running: root.active && app.auth.authenticated && !app.player.active
+        onTriggered: {
+            if (!app.liveUpdates.connected) {
+                root.refreshIfStale(true)
+            }
         }
     }
 }

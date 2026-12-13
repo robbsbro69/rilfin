@@ -26,7 +26,7 @@ namespace {
 
 void loadApplicationFont()
 {
-    const QString fontDir = qEnvironmentVariable("REEL_FONT_DIR");
+    const QString fontDir = qEnvironmentVariable("RILFIN_FONT_DIR");
     if (fontDir.isEmpty()) {
         return;
     }
@@ -155,19 +155,19 @@ int main(int argc, char *argv[])
     QSurfaceFormat::setDefaultFormat(surfaceFormat);
 
     QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("Reel"));
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("Reel"));
-    QGuiApplication::setApplicationVersion(QStringLiteral(REEL_VERSION));
+    QGuiApplication::setApplicationName(QStringLiteral("Rilfin"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Rilfin"));
+    QGuiApplication::setApplicationVersion(QStringLiteral(RILFIN_VERSION));
     // Test instances get a distinct Wayland app id so the harness can find and
     // move exactly those windows. Normal runs keep the installed desktop name.
     QGuiApplication::setDesktopFileName(
-        TestControl::enabled() ? QStringLiteral("reel-test") : QStringLiteral("reel"));
-    QGuiApplication::setOrganizationName(QStringLiteral("Reel"));
+        TestControl::enabled() ? QStringLiteral("rilfin-test") : QStringLiteral("rilfin"));
+    QGuiApplication::setOrganizationName(QStringLiteral("Rilfin"));
 
     loadApplicationFont();
     applyApplicationFont();
 
-    qmlRegisterType<MpvItem>("Reel.Player", 1, 0, "MpvItem");
+    qmlRegisterType<MpvItem>("Rilfin.Player", 1, 0, "MpvItem");
 
     Backend backend;
 
@@ -182,7 +182,7 @@ int main(int argc, char *argv[])
         [] { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
 
-    engine.loadFromModule(QStringLiteral("Reel"), QStringLiteral("Main"));
+    engine.loadFromModule(QStringLiteral("Rilfin"), QStringLiteral("Main"));
 
     QScopedPointer<TestControl> testControl;
     if (TestControl::enabled()) {

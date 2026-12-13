@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 Item {
     id: root
@@ -12,6 +12,7 @@ Item {
     property real progress: 0
     property bool showProgress: false
     property bool focused: false
+    property string placeholderIcon: "film"
 
     signal clicked()
 
@@ -120,7 +121,7 @@ Item {
 
                     Icon {
                         anchors.centerIn: parent
-                        name: "film"
+                        name: root.placeholderIcon
                         size: Theme.iconSizeLarge
                         color: Theme.textTertiary
                     }

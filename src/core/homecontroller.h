@@ -27,6 +27,8 @@ class HomeController : public QObject
     Q_PROPERTY(QVariantList heroItems READ heroItems NOTIFY heroChanged)
     Q_PROPERTY(bool loading READ isLoading NOTIFY loadingChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+    Q_PROPERTY(qint64 loadedAtMs READ loadedAtMs NOTIFY revisionChanged)
 
 public:
     explicit HomeController(ConfigStore *config, ApiClient *api, QObject *parent = nullptr);
@@ -43,11 +45,14 @@ public:
     QVariantList heroItems() const;
     bool isLoading() const;
     QString errorMessage() const;
+    int revision() const;
+    qint64 loadedAtMs() const;
 
     void loadForUser(const QString &userId);
     void clear();
 
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void refreshQuietly();
     Q_INVOKABLE void refreshFavorites();
     Q_INVOKABLE void setLibraryHidden(const QString &libraryId, bool hidden);
     Q_INVOKABLE void moveLibrary(const QString &libraryId, int delta);
@@ -60,9 +65,11 @@ signals:
     void heroChanged();
     void loadingChanged();
     void errorMessageChanged();
+    void revisionChanged();
     void loaded();
 
 private:
+    void loadInternal(const QString &userId, bool retain);
     void beginRequest();
     void endRequest();
     void setLoading(bool loading);
@@ -98,6 +105,8 @@ private:
     QString m_userId;
     QString m_errorMessage;
     bool m_loading = false;
+    int m_revision = 0;
+    qint64 m_loadedAtMs = 0;
     int m_pendingRequests = 0;
     int m_latestPending = 0;
     int m_generation = 0;

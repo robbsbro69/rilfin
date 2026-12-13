@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 Item {
     id: root
@@ -13,6 +13,7 @@ Item {
     property string emptyMessage: ""
     property string emptyHint: qsTr("Try another filter, or check that this library has media.")
     property string errorMessage: ""
+    property string placeholderIcon: "film"
 
     readonly property int itemCount: sourceModel && sourceModel.count !== undefined
         ? sourceModel.count
@@ -134,12 +135,13 @@ Item {
                 title: model.title
                 subtitle: model.subtitle
                 imageSource: !root.suspended && model.imageTag
-                    ? app.images.build(model.imageItemId, "Primary", 0, model.imageTag,
+                    ? app.images.build(model.imageItemId, model.imageType, 0, model.imageTag,
                                        root.tileWidth, root.tileHeight, 80)
                     : ""
                 progress: model.progress
                 showProgress: model.showProgress
                 focused: root.hasFocus && index === root.focusedIndex
+                placeholderIcon: root.placeholderIcon
 
                 onClicked: {
                     root.focusedIndex = index

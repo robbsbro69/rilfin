@@ -2,6 +2,7 @@
 #include "core/authmanager.h"
 #include "core/configstore.h"
 #include "sessionguard.h"
+#include "testenv.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -108,10 +109,10 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
 
-    const QString username = qEnvironmentVariable("REEL_TEST_USER");
-    const QString password = qEnvironmentVariable("REEL_TEST_PASS");
+    const QString username = testUser();
+    const QString password = testPass();
     if (username.isEmpty() || password.isEmpty()) {
-        err() << "REEL_TEST_USER and REEL_TEST_PASS must be set" << Qt::endl;
+        err() << "RILFIN_TEST_USER and RILFIN_TEST_PASS must be set" << Qt::endl;
         return 2;
     }
 
@@ -124,7 +125,7 @@ int main(int argc, char *argv[])
 
     ConfigStore config;
     ApiClient api;
-    api.setClientVersion(QStringLiteral(REEL_VERSION));
+    api.setClientVersion(QStringLiteral(RILFIN_VERSION));
     api.setDeviceId(config.ensureDeviceId());
     AuthManager auth(&config, &api);
     SessionGuard sessionGuard(&auth);
@@ -186,7 +187,7 @@ int main(int argc, char *argv[])
 
     ConfigStore restoredConfig;
     ApiClient restoredApi;
-    restoredApi.setClientVersion(QStringLiteral(REEL_VERSION));
+    restoredApi.setClientVersion(QStringLiteral(RILFIN_VERSION));
     restoredApi.setDeviceId(restoredConfig.ensureDeviceId());
     AuthManager restoredAuth(&restoredConfig, &restoredApi);
     SessionGuard restoredGuard(&restoredAuth);

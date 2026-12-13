@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 FocusScope {
     id: root
@@ -90,7 +90,7 @@ FocusScope {
                 width: parent.width
                 spacing: Theme.space3
 
-                ReelButton {
+                RilfinButton {
                     objectName: "resumeButton"
                     width: (parent.width - Theme.space3) / 2
                     text: root.resumeText
@@ -99,7 +99,7 @@ FocusScope {
                     onClicked: root.resumeClicked()
                 }
 
-                ReelButton {
+                RilfinButton {
                     objectName: "startOverButton"
                     width: (parent.width - Theme.space3) / 2
                     text: root.startOverText

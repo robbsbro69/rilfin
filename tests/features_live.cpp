@@ -2,6 +2,7 @@
 #include "core/authmanager.h"
 #include "core/configstore.h"
 #include "sessionguard.h"
+#include "testenv.h"
 #include "core/homecontroller.h"
 #include "core/librarycontroller.h"
 #include "core/searchcontroller.h"
@@ -74,8 +75,8 @@ struct Session
 
 bool prepareConfig(Session &session)
 {
-    const QString username = qEnvironmentVariable("REEL_TEST_USER");
-    const QString password = qEnvironmentVariable("REEL_TEST_PASS");
+    const QString username = testUser();
+    const QString password = testPass();
     if (username.isEmpty() || password.isEmpty()) {
         return false;
     }
@@ -96,8 +97,8 @@ bool signIn(ConfigStore &config,
     Q_UNUSED(config)
     Q_UNUSED(api)
     auth.login(QStringLiteral("http://localhost:8096"),
-               qEnvironmentVariable("REEL_TEST_USER"),
-               qEnvironmentVariable("REEL_TEST_PASS"));
+               testUser(),
+               testPass());
     if (!waitForSignal(&auth, &AuthManager::loginFinished)) {
         return false;
     }
@@ -110,9 +111,9 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
 
-    if (qEnvironmentVariable("REEL_TEST_USER").isEmpty()
-        || qEnvironmentVariable("REEL_TEST_PASS").isEmpty()) {
-        err() << "REEL_TEST_USER and REEL_TEST_PASS must be set" << Qt::endl;
+    if (testUser().isEmpty()
+        || testPass().isEmpty()) {
+        err() << "RILFIN_TEST_USER and RILFIN_TEST_PASS must be set" << Qt::endl;
         return 2;
     }
 
@@ -124,7 +125,7 @@ int main(int argc, char *argv[])
 
     ConfigStore config;
     ApiClient api;
-    api.setClientVersion(QStringLiteral(REEL_VERSION));
+    api.setClientVersion(QStringLiteral(RILFIN_VERSION));
     api.setDeviceId(config.ensureDeviceId());
     AuthManager auth(&config, &api);
     SessionGuard sessionGuard(&auth);
@@ -250,6 +251,45 @@ int main(int argc, char *argv[])
     }
     ok("library sort and filter");
 
+    libraryController.setFilter(QStringLiteral("all"));
+    if (!waitForSignal(&libraryController, &LibraryController::loaded)) {
+        return fail("library filter reset", QStringLiteral("timeout"));
+    }
+    libraryController.refreshFilters();
+    if (!waitForSignal(&libraryController, &LibraryController::filtersChanged)) {
+        return fail("library facets", QStringLiteral("timeout"));
+    }
+    if (libraryController.availableGenres().isEmpty()) {
+        return fail("library facets", QStringLiteral("no genres available"));
+    }
+    const QString genre = libraryController.availableGenres().first();
+    const int unfilteredTotal = libraryController.totalCount();
+    libraryController.setSelectedGenres({ genre });
+    if (!waitForSignal(&libraryController, &LibraryController::loaded)) {
+        return fail("library genre filter", QStringLiteral("timeout"));
+    }
+    if (!libraryController.filtersActive()
+        || libraryController.activeFilterCount() != 1) {
+        return fail("library genre filter", QStringLiteral("filter state not active"));
+    }
+    for (const MediaItem &item : libraryController.items()->items()) {
+        if (!item.genres.contains(genre)) {
+            return fail("library genre filter",
+                        QStringLiteral("item does not match genre %1").arg(genre));
+        }
+    }
+    const int filteredTotal = libraryController.totalCount();
+    libraryController.clearFilters();
+    if (!waitForSignal(&libraryController, &LibraryController::loaded)) {
+        return fail("library filter clear", QStringLiteral("timeout"));
+    }
+    if (libraryController.filtersActive()
+        || libraryController.totalCount() < filteredTotal) {
+        return fail("library filter clear", QStringLiteral("filters did not reset"));
+    }
+    Q_UNUSED(unfilteredTotal)
+    ok("library advanced filters");
+
     SearchController search(&config, &api);
     search.setQuery(QStringLiteral("interstellar"));
     if (!waitForSignal(&search, &SearchController::loaded)) {
@@ -326,6 +366,38 @@ int main(int argc, char *argv[])
     settings.setDirectPlayOnly(false);
     ok("playback quality and direct-only settings");
 
+    if (settings.autoSkipSegments()) {
+        return fail("auto-skip default", QStringLiteral("expected off"));
+    }
+    settings.setAutoSkipSegments(true);
+    if (!settings.autoSkipSegments()) {
+        return fail("auto-skip setting", QStringLiteral("preference not applied"));
+    }
+    {
+        ConfigStore reloaded;
+        if (!reloaded.autoSkipSegments()) {
+            return fail("auto-skip persist", QStringLiteral("not persisted"));
+        }
+    }
+    settings.setAutoSkipSegments(false);
+    ok("auto-skip segments setting");
+
+    config.setRepeatMode(QStringLiteral("all"));
+    config.setShuffleEnabled(true);
+    if (!config.save()) {
+        return fail("queue modes", QStringLiteral("could not save config"));
+    }
+    {
+        ConfigStore reloaded;
+        if (reloaded.repeatMode() != QStringLiteral("all")
+            || !reloaded.shuffleEnabled()) {
+            return fail("queue modes persist", QStringLiteral("not persisted"));
+        }
+    }
+    config.setRepeatMode(QStringLiteral("off"));
+    config.setShuffleEnabled(false);
+    ok("queue mode settings");
+
     settings.setAudioPassthrough(true);
     settings.setAudioExclusive(true);
     settings.setHdrToneMapping(QStringLiteral("bt.2390"));
@@ -344,6 +416,19 @@ int main(int argc, char *argv[])
     settings.setAudioExclusive(false);
     settings.setHdrToneMapping(QStringLiteral("auto"));
     ok("audio and hdr settings");
+
+    config.setAudioDevice(QStringLiteral("test-output"));
+    if (!config.save()) {
+        return fail("audio device setting", QStringLiteral("could not save config"));
+    }
+    {
+        ConfigStore reloaded;
+        if (reloaded.audioDevice() != QStringLiteral("test-output")) {
+            return fail("audio device persist", QStringLiteral("not persisted"));
+        }
+    }
+    config.setAudioDevice(QStringLiteral("auto"));
+    ok("audio device setting");
 
     settings.setSubtitleSize(QStringLiteral("large"));
     settings.setSubtitleBackground(QStringLiteral("solid"));

@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 Item {
     id: row
@@ -110,7 +110,7 @@ Item {
                     title: model.title
                     subtitle: model.subtitle
                     imageSource: !row.suspended && model.imageTag
-                        ? app.images.build(model.imageItemId, "Primary", 0, model.imageTag,
+                        ? app.images.build(model.imageItemId, model.imageType, 0, model.imageTag,
                                            row.tileWidth, row.tileHeight,
                                            row.kind === "poster" ? 80 : 75)
                         : ""

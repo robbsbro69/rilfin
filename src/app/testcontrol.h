@@ -52,6 +52,10 @@ private:
     QJsonObject framePumpCommand(bool enabled);
     QJsonObject logoutCommand();
     QJsonObject playCommand(const QString &itemId);
+    QJsonObject queueCommand(const QString &argument);
+    QJsonObject sourceCommand(const QString &argument);
+    QJsonObject seekCommand(const QString &argument);
+    QJsonObject segmentsCommand(const QString &argument);
     QJsonObject rectCommand(const QString &objectName);
 
     QQmlApplicationEngine *m_engine = nullptr;

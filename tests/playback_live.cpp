@@ -4,6 +4,7 @@
 #include "core/playbackoptions.h"
 #include "core/playbackprofiles.h"
 #include "sessionguard.h"
+#include "testenv.h"
 
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -75,8 +76,8 @@ struct Session
 
 bool prepareConfig(Session &session)
 {
-    const QString username = qEnvironmentVariable("REEL_TEST_USER");
-    const QString password = qEnvironmentVariable("REEL_TEST_PASS");
+    const QString username = testUser();
+    const QString password = testPass();
     if (username.isEmpty() || password.isEmpty() || !session.temporaryConfig.isValid()) {
         return false;
     }
@@ -88,8 +89,8 @@ bool prepareConfig(Session &session)
 bool signIn(AuthManager &auth)
 {
     auth.login(QStringLiteral("http://localhost:8096"),
-               qEnvironmentVariable("REEL_TEST_USER"),
-               qEnvironmentVariable("REEL_TEST_PASS"));
+               testUser(),
+               testPass());
     if (!waitForSignal(&auth, &AuthManager::loginFinished)) {
         return false;
     }
@@ -156,9 +157,9 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
 
-    if (qEnvironmentVariable("REEL_TEST_USER").isEmpty()
-        || qEnvironmentVariable("REEL_TEST_PASS").isEmpty()) {
-        err() << "REEL_TEST_USER and REEL_TEST_PASS must be set" << Qt::endl;
+    if (testUser().isEmpty()
+        || testPass().isEmpty()) {
+        err() << "RILFIN_TEST_USER and RILFIN_TEST_PASS must be set" << Qt::endl;
         return 2;
     }
 
@@ -169,7 +170,7 @@ int main(int argc, char *argv[])
 
     ConfigStore config;
     ApiClient api;
-    api.setClientVersion(QStringLiteral(REEL_VERSION));
+    api.setClientVersion(QStringLiteral(RILFIN_VERSION));
     api.setDeviceId(config.ensureDeviceId());
     AuthManager auth(&config, &api);
     SessionGuard sessionGuard(&auth);
@@ -290,7 +291,7 @@ int main(int argc, char *argv[])
     playlistRequest.setRawHeader(
         "Authorization",
         ApiClient::makeAuthorizationHeader(config.deviceId(), config.accessToken(),
-                                           QStringLiteral(REEL_VERSION)));
+                                           QStringLiteral(RILFIN_VERSION)));
     playlistRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                                  QNetworkRequest::NoLessSafeRedirectPolicy);
     playlistRequest.setTransferTimeout(20000);

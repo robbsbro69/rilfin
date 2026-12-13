@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QPair>
 #include <QVector>
 
 class MediaItemModel;
@@ -23,6 +24,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     MediaItemModel *addRow(const QString &libraryId, const QString &libraryName);
+    void syncLibraries(const QVector<QPair<QString, QString>> &libraries);
     void clear();
 
     Q_INVOKABLE int indexOfLibrary(const QString &libraryId) const;

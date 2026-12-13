@@ -18,7 +18,7 @@ ImageDiskCache::ImageDiskCache(QObject *parent)
     if (cacheHome.isEmpty() || !QDir::isAbsolutePath(cacheHome)) {
         cacheHome = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     }
-    m_directory = QDir(cacheHome).filePath(QStringLiteral("reel/images"));
+    m_directory = QDir(cacheHome).filePath(QStringLiteral("rilfin/images"));
     QDir().mkpath(m_directory);
 }
 

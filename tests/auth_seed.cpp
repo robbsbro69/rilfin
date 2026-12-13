@@ -1,6 +1,7 @@
 #include "core/apiclient.h"
 #include "core/authmanager.h"
 #include "core/configstore.h"
+#include "testenv.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -39,11 +40,11 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
 
-    const QString configDir = qEnvironmentVariable("REEL_TEST_CONFIG_DIR");
-    const QString username = qEnvironmentVariable("REEL_TEST_USER");
-    const QString password = qEnvironmentVariable("REEL_TEST_PASS");
+    const QString configDir = qEnvironmentVariable("RILFIN_TEST_CONFIG_DIR");
+    const QString username = testUser();
+    const QString password = testPass();
     if (configDir.isEmpty() || username.isEmpty() || password.isEmpty()) {
-        QTextStream(stderr) << "REEL_TEST_CONFIG_DIR, REEL_TEST_USER and REEL_TEST_PASS must be set"
+        QTextStream(stderr) << "RILFIN_TEST_CONFIG_DIR, RILFIN_TEST_USER and RILFIN_TEST_PASS must be set"
                             << Qt::endl;
         return 2;
     }
@@ -56,7 +57,7 @@ int main(int argc, char *argv[])
 
     ConfigStore config;
     ApiClient api;
-    api.setClientVersion(QStringLiteral(REEL_VERSION));
+    api.setClientVersion(QStringLiteral(RILFIN_VERSION));
     api.setDeviceId(config.ensureDeviceId());
     AuthManager auth(&config, &api);
 

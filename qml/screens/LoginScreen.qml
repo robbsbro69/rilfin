@@ -1,5 +1,5 @@
 import QtQuick
-import Reel
+import Rilfin
 
 Item {
     id: root
@@ -34,7 +34,7 @@ Item {
         Image {
             width: Theme.brandLogoWidth
             height: Theme.brandLogoHeight
-            source: "image://icon/reel-logo/"
+            source: "image://icon/rilfin-logo/"
                 + Theme.accent.toString().substring(1) + "/"
                 + Theme.textPrimary.toString().substring(1)
             fillMode: Image.PreserveAspectFit
@@ -57,7 +57,7 @@ Item {
 
             FieldLabel { text: qsTr("Server") }
 
-            ReelTextField {
+            RilfinTextField {
                 id: serverField
                 objectName: "serverField"
                 accessibleName: qsTr("Server")
@@ -74,7 +74,7 @@ Item {
 
             FieldLabel { text: qsTr("Username") }
 
-            ReelTextField {
+            RilfinTextField {
                 id: usernameField
                 objectName: "usernameField"
                 accessibleName: qsTr("Username")
@@ -90,7 +90,7 @@ Item {
 
             FieldLabel { text: qsTr("Password") }
 
-            ReelTextField {
+            RilfinTextField {
                 id: passwordField
                 objectName: "passwordField"
                 accessibleName: qsTr("Password")
@@ -112,7 +112,7 @@ Item {
             Accessible.name: text
         }
 
-        ReelButton {
+        RilfinButton {
             id: connectButton
             objectName: "connectButton"
             width: parent.width

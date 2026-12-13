@@ -1,8 +1,10 @@
 import QtQuick
-import Reel
+import Rilfin
 
 FocusScope {
     id: root
+
+    objectName: "libraryScreen"
 
     property var controller: app.library
     property bool suspended: false
@@ -11,6 +13,13 @@ FocusScope {
     property int chipFocus: 0
     property bool sortMenuOpen: false
     property int sortMenuIndex: 0
+    property bool filterPanelOpen: false
+    property var pendingGenres: []
+    property var pendingTags: []
+    property var pendingYears: []
+    property var pendingRatings: []
+    property real pendingMinRating: 0
+    property string refreshAnchorId: ""
 
     signal itemActivated(string itemId)
     signal requestRailFocus()
@@ -25,6 +34,13 @@ FocusScope {
         { value: "dateAdded", label: qsTr("Date added") },
         { value: "year", label: qsTr("Year") },
         { value: "rating", label: qsTr("Rating") }
+    ]
+    readonly property var minRatingOptions: [
+        { value: 0, label: qsTr("Any") },
+        { value: 6, label: "6+" },
+        { value: 7, label: "7+" },
+        { value: 8, label: "8+" },
+        { value: 9, label: "9+" }
     ]
 
     function load(libraryId, libraryName, collectionType) {
@@ -104,9 +120,84 @@ FocusScope {
     function activateChip(index) {
         if (index < filterOptions.length) {
             applyFilter(filterOptions[index].value)
+        } else if (index === filterOptions.length) {
+            openFilters()
+        } else if (index === filterOptions.length + 1) {
+            refreshContent()
         } else {
             openSortMenu()
         }
+    }
+
+    function togglePending(list, value) {
+        const next = list.slice()
+        const index = next.indexOf(value)
+        if (index >= 0) {
+            next.splice(index, 1)
+        } else {
+            next.push(value)
+        }
+        return next
+    }
+
+    function openFilters() {
+        pendingGenres = controller.selectedGenres.slice()
+        pendingTags = controller.selectedTags.slice()
+        pendingYears = controller.selectedYears.slice()
+        pendingRatings = controller.selectedOfficialRatings.slice()
+        pendingMinRating = controller.minCommunityRating
+        filterPanelOpen = true
+        sortMenuOpen = false
+        Qt.callLater(function() { filterFocus.forceActiveFocus() })
+    }
+
+    function closeFilters() {
+        filterPanelOpen = false
+        focusContent()
+    }
+
+    function applyPendingFilters() {
+        controller.applyFilters(pendingGenres, pendingTags, pendingYears,
+                                pendingRatings, pendingMinRating)
+        filterPanelOpen = false
+        focusIndex = 0
+        focusContent()
+    }
+
+    function clearPendingFilters() {
+        pendingGenres = []
+        pendingTags = []
+        pendingYears = []
+        pendingRatings = []
+        pendingMinRating = 0
+        controller.clearFilters()
+        filterPanelOpen = false
+        focusIndex = 0
+        focusContent()
+    }
+
+    function refreshContent() {
+        if (controller.loading) {
+            return
+        }
+        refreshAnchorId = controller.items.itemIdAt(focusIndex)
+        controller.refreshQuietly()
+    }
+
+    function restoreRefreshFocus() {
+        if (refreshAnchorId === "") {
+            return
+        }
+        const index = controller.items.indexOfItemId(refreshAnchorId)
+        if (index >= 0) {
+            focusIndex = index
+        } else {
+            focusIndex = Math.max(0, Math.min(controller.items.count - 1, focusIndex))
+        }
+        refreshAnchorId = ""
+        Qt.callLater(function() {
+            mediaGrid.ensureVisible(focusIndex)
+        })
     }
 
     function filterSelected(value) {
@@ -114,6 +205,25 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
+        if (filterPanelOpen) {
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                closeFilters()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                return
+            }
+            event.accepted = true
+            return
+        }
+        if (event.key === Qt.Key_R && !sortMenuOpen
+            && (event.modifiers & (Qt.ControlModifier | Qt.AltModifier
+                                   | Qt.ShiftModifier | Qt.MetaModifier)) === 0) {
+            refreshContent()
+            event.accepted = true
+            return
+        }
         if (sortMenuOpen) {
             if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
                 sortMenuOpen = false
@@ -164,7 +274,7 @@ FocusScope {
             event.accepted = true
         } else if (event.key === Qt.Key_Right) {
             if (focusSection === 0) {
-                chipFocus = Math.min(filterOptions.length, chipFocus + 1)
+                chipFocus = Math.min(filterOptions.length + 2, chipFocus + 1)
             } else {
                 focusIndex = Math.min(controller.items.count - 1, focusIndex + 1)
                 mediaGrid.ensureVisible(focusIndex)
@@ -332,6 +442,121 @@ FocusScope {
                 }
 
                 Rectangle {
+                    id: filtersButton
+
+                    objectName: "filtersButton"
+
+                    anchors.right: refreshButton.left
+                    anchors.rightMargin: Theme.space2
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: Theme.controlHeight
+                    width: filtersRow.implicitWidth + Theme.space4 * 2
+                    radius: Theme.radiusPill
+                    color: root.filterPanelOpen || filtersMouse.containsMouse
+                        ? Theme.surfaceHover : Theme.surface
+                    border.width: (root.focusSection === 0
+                        && root.chipFocus === root.filterOptions.length)
+                        ? Theme.focusRingWidth : Theme.hairlineWidth
+                    border.color: (root.focusSection === 0
+                        && root.chipFocus === root.filterOptions.length)
+                        ? Theme.focus : Theme.line
+
+                    Row {
+                        id: filtersRow
+
+                        anchors.centerIn: parent
+                        spacing: Theme.space2
+
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "funnel"
+                            size: Theme.iconSizeSmall
+                            color: root.controller.filtersActive
+                                ? Theme.accent : Theme.textSecondary
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.controller.activeFilterCount > 0
+                                ? qsTr("Filters · %1").arg(root.controller.activeFilterCount)
+                                : qsTr("Filters")
+                            color: Theme.textPrimary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.labelSize
+                            font.weight: Theme.weightMedium
+                        }
+                    }
+
+                    MouseArea {
+                        id: filtersMouse
+
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.focusSection = 0
+                            root.chipFocus = root.filterOptions.length
+                            root.forceActiveFocus()
+                            root.openFilters()
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: refreshButton
+
+                    objectName: "libraryRefreshButton"
+
+                    anchors.right: sortButton.left
+                    anchors.rightMargin: Theme.space2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.controlHeight
+                    height: Theme.controlHeight
+                    radius: Theme.radiusPill
+                    color: root.controller.loading || refreshMouse.containsMouse
+                        ? Theme.surfaceHover : Theme.surface
+                    border.width: (root.focusSection === 0
+                        && root.chipFocus === root.filterOptions.length + 1)
+                        ? Theme.focusRingWidth : Theme.hairlineWidth
+                    border.color: (root.focusSection === 0
+                        && root.chipFocus === root.filterOptions.length + 1)
+                        ? Theme.focus : Theme.line
+                    opacity: root.controller.loading ? 0.6 : 1.0
+
+                    Icon {
+                        id: refreshIcon
+
+                        anchors.centerIn: parent
+                        name: "arrow-clockwise"
+                        size: Theme.iconSize
+                        color: Theme.textPrimary
+                    }
+
+                    RotationAnimator {
+                        target: refreshIcon
+                        from: 0
+                        to: 360
+                        duration: 900
+                        loops: Animation.Infinite
+                        running: root.controller.loading
+                    }
+
+                    MouseArea {
+                        id: refreshMouse
+
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.focusSection = 0
+                            root.chipFocus = root.filterOptions.length + 1
+                            root.forceActiveFocus()
+                            root.refreshContent()
+                        }
+                    }
+                }
+
+                Rectangle {
                     id: sortButton
 
                     objectName: "sortButton"
@@ -344,10 +569,10 @@ FocusScope {
                     color: root.sortMenuOpen || sortMouse.containsMouse
                         ? Theme.surfaceHover : Theme.surface
                     border.width: (root.focusSection === 0
-                        && root.chipFocus === root.filterOptions.length)
+                        && root.chipFocus === root.filterOptions.length + 2)
                         ? Theme.focusRingWidth : Theme.hairlineWidth
                     border.color: (root.focusSection === 0
-                        && root.chipFocus === root.filterOptions.length)
+                        && root.chipFocus === root.filterOptions.length + 2)
                         ? Theme.focus : Theme.line
 
                     Row {
@@ -381,7 +606,7 @@ FocusScope {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             root.focusSection = 0
-                            root.chipFocus = root.filterOptions.length
+                            root.chipFocus = root.filterOptions.length + 2
                             root.forceActiveFocus()
                             root.sortMenuOpen = !root.sortMenuOpen
                             if (root.sortMenuOpen) {
@@ -537,6 +762,261 @@ FocusScope {
         }
     }
 
+    Rectangle {
+        id: filterPanel
+
+        objectName: "filterPanel"
+
+        visible: root.filterPanelOpen
+        z: 5
+        width: Math.min(Theme.space7 * 12, root.width - Theme.space6 * 2)
+        height: Math.min(Theme.space7 * 12,
+                         root.height - (header.y + header.height + Theme.space2)
+                         - Theme.space5)
+        x: Math.max(Theme.space6, header.x + header.width - width)
+        y: header.y + header.height + Theme.space2
+        radius: Theme.radiusLarge
+        color: Theme.surfaceRaised
+        border.width: Theme.hairlineWidth
+        border.color: Theme.line
+
+        FocusScope {
+            id: filterFocus
+
+            anchors.fill: parent
+            focus: true
+
+            Keys.onEscapePressed: root.closeFilters()
+        }
+
+        Column {
+            id: filterPanelColumn
+
+            anchors.fill: parent
+            anchors.margins: Theme.space4
+            spacing: Theme.space3
+
+            Text {
+                id: filterHeading
+
+                text: qsTr("Filters")
+                color: Theme.textPrimary
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.subheadingSize
+                font.weight: Theme.weightSemiBold
+            }
+
+            Flickable {
+                id: filterScroll
+
+                width: parent.width
+                height: Math.max(Theme.space6,
+                                 parent.height - filterHeading.height
+                                 - filterButtons.height - Theme.space3 * 2)
+                contentWidth: width
+                contentHeight: filterSections.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+
+                Column {
+                    id: filterSections
+
+                    width: filterScroll.width
+                    spacing: Theme.space4
+                    Column {
+                        width: parent.width
+                        spacing: Theme.space2
+
+                        Text {
+                            text: qsTr("Minimum rating")
+                            color: Theme.textSecondary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            font.weight: Theme.weightSemiBold
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.space2
+
+                            Repeater {
+                                model: root.filterPanelOpen ? root.minRatingOptions : []
+
+                                FilterPill {
+                                    required property var modelData
+                                    label: modelData.label
+                                    selected: Math.abs(root.pendingMinRating - modelData.value) < 0.01
+                                    objectName: "filterMinRating-" + modelData.value
+                                    onToggled: root.pendingMinRating = modelData.value
+                                }
+                            }
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: Theme.space2
+                        visible: (root.controller.availableGenres || []).length > 0
+
+                        Text {
+                            text: qsTr("Genres")
+                            color: Theme.textSecondary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            font.weight: Theme.weightSemiBold
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.space2
+
+                            Repeater {
+                                model: root.filterPanelOpen ? root.controller.availableGenres : []
+
+                                FilterPill {
+                                    required property string modelData
+                                    label: modelData
+                                    selected: root.pendingGenres.indexOf(modelData) >= 0
+                                    objectName: "filterGenre-" + modelData
+                                    onToggled: root.pendingGenres =
+                                        root.togglePending(root.pendingGenres, modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: Theme.space2
+                        visible: (root.controller.availableYears || []).length > 0
+
+                        Text {
+                            text: qsTr("Years")
+                            color: Theme.textSecondary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            font.weight: Theme.weightSemiBold
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.space2
+
+                            Repeater {
+                                model: root.filterPanelOpen ? root.controller.availableYears : []
+
+                                FilterPill {
+                                    required property string modelData
+                                    label: modelData
+                                    selected: root.pendingYears.indexOf(modelData) >= 0
+                                    objectName: "filterYear-" + modelData
+                                    onToggled: root.pendingYears =
+                                        root.togglePending(root.pendingYears, modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: Theme.space2
+                        visible: (root.controller.availableOfficialRatings || []).length > 0
+
+                        Text {
+                            text: qsTr("Official rating")
+                            color: Theme.textSecondary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            font.weight: Theme.weightSemiBold
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.space2
+
+                            Repeater {
+                                model: root.filterPanelOpen
+                                    ? root.controller.availableOfficialRatings : []
+
+                                FilterPill {
+                                    required property string modelData
+                                    label: modelData
+                                    selected: root.pendingRatings.indexOf(modelData) >= 0
+                                    objectName: "filterRating-" + modelData
+                                    onToggled: root.pendingRatings =
+                                        root.togglePending(root.pendingRatings, modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: Theme.space2
+                        visible: (root.controller.availableTags || []).length > 0
+
+                        Text {
+                            text: qsTr("Tags")
+                            color: Theme.textSecondary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.captionSize
+                            font.weight: Theme.weightSemiBold
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.space2
+
+                            Repeater {
+                                model: root.filterPanelOpen ? root.controller.availableTags : []
+
+                                FilterPill {
+                                    required property string modelData
+                                    label: modelData
+                                    selected: root.pendingTags.indexOf(modelData) >= 0
+                                    objectName: "filterTag-" + modelData
+                                    onToggled: root.pendingTags =
+                                        root.togglePending(root.pendingTags, modelData)
+                                }
+                            }
+                        }
+                    }
+
+                }
+            }
+
+            Row {
+                id: filterButtons
+
+                width: parent.width
+                spacing: Theme.space2
+
+                Item {
+                    width: parent.width - filterClear.width - filterApply.width
+                        - Theme.space2 * 2
+                    height: 1
+                }
+
+                RilfinButton {
+                    id: filterClear
+
+                    objectName: "filterClearButton"
+                    text: qsTr("Clear all")
+                    onClicked: root.clearPendingFilters()
+                }
+
+                RilfinButton {
+                    id: filterApply
+
+                    objectName: "filterApplyButton"
+                    text: qsTr("Apply")
+                    onClicked: root.applyPendingFilters()
+                }
+            }
+        }
+    }
+
     MediaGrid {
         id: mediaGrid
 
@@ -564,6 +1044,48 @@ FocusScope {
         onNearEnd: root.controller.loadMore()
     }
 
+
+    component FilterPill: Rectangle {
+        id: filterPill
+
+        property string label: ""
+        property bool selected: false
+        signal toggled()
+
+        width: pillText.implicitWidth + Theme.space4 * 2
+        height: Theme.space6
+        radius: Theme.radiusPill
+        color: selected ? Theme.accent
+            : pillMouse.containsMouse ? Theme.surfaceHover : Theme.surface
+        border.width: activeFocus ? Theme.focusRingWidth : Theme.hairlineWidth
+        border.color: activeFocus ? Theme.focus : Theme.line
+        activeFocusOnTab: true
+
+        Text {
+            id: pillText
+
+            anchors.centerIn: parent
+            text: filterPill.label
+            color: filterPill.selected ? Theme.accentText : Theme.textSecondary
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.captionSize
+            font.weight: filterPill.selected ? Theme.weightSemiBold : Theme.weightRegular
+        }
+
+        MouseArea {
+            id: pillMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: filterPill.toggled()
+        }
+
+        Keys.onReturnPressed: filterPill.toggled()
+        Keys.onEnterPressed: filterPill.toggled()
+        Keys.onSpacePressed: filterPill.toggled()
+    }
+
     Connections {
         target: root.controller
 
@@ -571,6 +1093,7 @@ FocusScope {
             root.focusIndex = 0
             root.focusSection = 1
             root.sortMenuOpen = false
+            root.filterPanelOpen = false
         }
 
         function onSortChanged() {
@@ -580,6 +1103,10 @@ FocusScope {
         function onFilterChanged() {
             root.focusIndex = 0
         }
+
+        function onLoaded() {
+            root.restoreRefreshFocus()
+        }
     }
 
     onVisibleChanged: {
@@ -587,6 +1114,7 @@ FocusScope {
             Qt.callLater(root.focusContent)
         } else {
             sortMenuOpen = false
+            filterPanelOpen = false
         }
     }
 }

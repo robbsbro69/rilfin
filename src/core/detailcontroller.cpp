@@ -3,7 +3,9 @@
 #include "apiclient.h"
 #include "configstore.h"
 #include "models/mediaitem.h"
+#include "seasonutils.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QUrlQuery>
@@ -47,6 +49,8 @@ DetailController::DetailController(ConfigStore *config, ApiClient *api, QObject 
 
     connect(&m_episodes, &MediaItemModel::countChanged, this, &DetailController::episodesChanged);
     connect(&m_similar, &MediaItemModel::countChanged, this, &DetailController::similarChanged);
+    connect(&m_collectionItems, &MediaItemModel::countChanged,
+            this, &DetailController::collectionItemsChanged);
 }
 
 QVariantMap DetailController::item() const
@@ -67,6 +71,11 @@ MediaItemModel *DetailController::episodes()
 MediaItemModel *DetailController::similar()
 {
     return &m_similar;
+}
+
+MediaItemModel *DetailController::collectionItems()
+{
+    return &m_collectionItems;
 }
 
 QString DetailController::selectedSeasonId() const
@@ -94,6 +103,11 @@ bool DetailController::isFavorite() const
     return m_favorite;
 }
 
+QString DetailController::ratingState() const
+{
+    return m_ratingState;
+}
+
 bool DetailController::hasSeasons() const
 {
     return !m_seasons.isEmpty();
@@ -107,6 +121,21 @@ bool DetailController::hasEpisodes() const
 bool DetailController::hasSimilar() const
 {
     return m_similar.count() > 0;
+}
+
+bool DetailController::hasCollectionItems() const
+{
+    return m_collectionItems.count() > 0;
+}
+
+int DetailController::revision() const
+{
+    return m_revision;
+}
+
+qint64 DetailController::loadedAtMs() const
+{
+    return m_loadedAtMs;
 }
 
 bool DetailController::playEnabled() const
@@ -162,8 +191,10 @@ void DetailController::load(const QString &itemId)
     m_episodes.setLoading(true);
     m_similar.clear();
     m_similar.setLoading(true);
+    m_collectionItems.clear();
     setWatched(false);
     setFavorite(false);
+    setRatingStateValue(QStringLiteral("none"));
     setError(QString());
     setPlayState(QString(), 0, QStringLiteral("Play"), QString(), 0.0);
     setLoading(true);
@@ -182,7 +213,7 @@ void DetailController::load(const QString &itemId)
                        m_episodes.setLoading(false);
                        m_similar.setLoading(false);
                        setLoading(false);
-                       emit loaded();
+                       markLoaded();
                        return;
                    }
 
@@ -191,17 +222,21 @@ void DetailController::load(const QString &itemId)
                        setError(QStringLiteral("The server sent an unexpected response."));
                        m_episodes.setLoading(false);
                        setLoading(false);
-                       emit loaded();
+                       markLoaded();
                        return;
                    }
 
                    setItemMap(itemMapFor(item));
                    setWatched(item.played);
                    setFavorite(item.favorite);
+                   setRatingStateValue(item.ratingState());
                    m_trailerUrl = item.trailers.isEmpty()
                        ? QString()
                        : item.trailers.first().url;
                    fetchSimilar(generation, item.id);
+                   if (item.type == QStringLiteral("BoxSet")) {
+                       fetchCollectionItems(generation, item.id);
+                   }
 
                    if (item.type == QStringLiteral("Series")) {
                        m_seriesId = item.id;
@@ -219,9 +254,13 @@ void DetailController::load(const QString &itemId)
                    }
 
                    m_episodes.setLoading(false);
-                   updatePlayStateFromItem(item);
+                   if (item.type != QStringLiteral("BoxSet")) {
+                       updatePlayStateFromItem(item);
+                   } else {
+                       setPlayState(QString(), 0, QStringLiteral("Play"), QString(), 0.0);
+                   }
                    setLoading(false);
-                   emit loaded();
+                   markLoaded();
                });
 }
 
@@ -308,6 +347,49 @@ void DetailController::toggleFavorite()
     }
 }
 
+void DetailController::setRatingState(const QString &state)
+{
+    if (m_itemId.isEmpty()) {
+        return;
+    }
+    QString normalized = state.trimmed().toLower();
+    if (normalized != QStringLiteral("like") && normalized != QStringLiteral("dislike")) {
+        normalized = QStringLiteral("none");
+    }
+    if (normalized == m_ratingState) {
+        return;
+    }
+
+    const QString itemId = m_itemId;
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("userId"), m_config->userId());
+
+    const auto callback = [this, itemId, normalized](const ApiClient::Response &response) {
+        if (itemId != m_itemId) {
+            return;
+        }
+        if (!response.ok()) {
+            setError(apiError(response, QStringLiteral("Couldn't update the rating.")));
+            return;
+        }
+        setRatingStateValue(normalized);
+        QVariantMap updated = m_item;
+        updated.insert(QStringLiteral("ratingState"), normalized);
+        setItemMap(updated);
+    };
+
+    if (normalized == QStringLiteral("none")) {
+        m_api->del(QStringLiteral("/UserItems/") + itemId + QStringLiteral("/Rating"),
+                   query, callback);
+    } else {
+        query.addQueryItem(QStringLiteral("likes"),
+                           normalized == QStringLiteral("like")
+                               ? QStringLiteral("true") : QStringLiteral("false"));
+        m_api->post(QStringLiteral("/UserItems/") + itemId + QStringLiteral("/Rating"),
+                    query, callback);
+    }
+}
+
 void DetailController::requestPlay()
 {
     if (playEnabled()) {
@@ -336,6 +418,7 @@ void DetailController::clear()
     m_episodes.setLoading(false);
     m_similar.clear();
     m_similar.setLoading(false);
+    m_collectionItems.clear();
     setWatched(false);
     setFavorite(false);
     setError(QString());
@@ -373,17 +456,17 @@ void DetailController::fetchSeasons(int generation, const QString &seriesId)
                        setError(apiError(response, QStringLiteral("Couldn't load the seasons.")));
                        m_episodes.setLoading(false);
                        setLoading(false);
-                       emit loaded();
+                       markLoaded();
                        return;
                    }
 
-                   setSeasonsFromJson(
-                       response.json.object().value(QStringLiteral("Items")).toArray());
+                   setSeasons(seasonsFromJson(
+                       response.json.object().value(QStringLiteral("Items")).toArray()));
 
                    if (m_seasons.isEmpty()) {
                        m_episodes.setLoading(false);
                        setLoading(false);
-                       emit loaded();
+                       markLoaded();
                        return;
                    }
 
@@ -432,7 +515,7 @@ void DetailController::fetchEpisodes(int generation,
                        m_episodes.clear();
                        m_episodes.setLoading(false);
                        setLoading(false);
-                       emit loaded();
+                       markLoaded();
                        return;
                    }
 
@@ -441,7 +524,7 @@ void DetailController::fetchEpisodes(int generation,
                    m_episodes.setLoading(false);
                    updatePlayStateFromEpisodes();
                    setLoading(false);
-                   emit loaded();
+                   markLoaded();
                });
 }
 
@@ -473,6 +556,52 @@ void DetailController::fetchSimilar(int generation, const QString &itemId)
                    m_similar.setItems(items);
                    m_similar.setLoading(false);
                });
+}
+
+void DetailController::fetchCollectionItems(int generation, const QString &boxSetId)
+{
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("userId"), m_config->userId());
+    query.addQueryItem(QStringLiteral("parentId"), boxSetId);
+    query.addQueryItem(QStringLiteral("sortBy"), QStringLiteral("SortName"));
+    query.addQueryItem(QStringLiteral("sortOrder"), QStringLiteral("Ascending"));
+    query.addQueryItem(QStringLiteral("fields"), fieldsForItems());
+    query.addQueryItem(QStringLiteral("enableUserData"), QStringLiteral("true"));
+    query.addQueryItem(QStringLiteral("enableImages"), QStringLiteral("true"));
+    query.addQueryItem(QStringLiteral("enableImageTypes"), QStringLiteral("Primary,Backdrop"));
+
+    m_api->get(QStringLiteral("/Items"), query,
+               [this, generation](const ApiClient::Response &response) {
+                   if (generation != m_generation) {
+                       return;
+                   }
+                   QVector<MediaItem> items;
+                   if (response.ok()) {
+                       for (const MediaItem &item : parseItems(
+                                response.json.object().value(QStringLiteral("Items")).toArray())) {
+                           if (item.type == QStringLiteral("Movie")
+                               || item.type == QStringLiteral("Series")
+                               || item.type == QStringLiteral("Video")) {
+                               items.append(item);
+                           }
+                       }
+                   }
+                   m_collectionItems.setItems(items);
+                   if (items.isEmpty()) {
+                       setPlayState(QString(), 0, QStringLiteral("Play"), QString(), 0.0);
+                   } else {
+                       setPlayState(items.first().id, 0, QStringLiteral("Play"),
+                                    QString(), 0.0);
+                   }
+               });
+}
+
+void DetailController::markLoaded()
+{
+    m_loadedAtMs = QDateTime::currentMSecsSinceEpoch();
+    ++m_revision;
+    emit revisionChanged();
+    emit loaded();
 }
 
 void DetailController::setLoading(bool loading)
@@ -527,6 +656,15 @@ void DetailController::setFavorite(bool favorite)
     }
     m_favorite = favorite;
     emit favoriteChanged();
+}
+
+void DetailController::setRatingStateValue(const QString &state)
+{
+    if (m_ratingState == state) {
+        return;
+    }
+    m_ratingState = state;
+    emit ratingChanged();
 }
 
 void DetailController::setPlayState(const QString &itemId,
@@ -604,33 +742,6 @@ void DetailController::updatePlayStateFromEpisodes()
                      : QStringLiteral("Play"),
                  remaining,
                  resume ? chosen->playedPercentage / 100.0 : 0.0);
-}
-
-void DetailController::setSeasonsFromJson(const QJsonArray &array)
-{
-    QVariantList seasons;
-    for (const QJsonValue &value : array) {
-        const QJsonObject object = value.toObject();
-        const QString id = object.value(QStringLiteral("Id")).toString();
-        if (id.isEmpty()) {
-            continue;
-        }
-        const QJsonObject imageTags = object.value(QStringLiteral("ImageTags")).toObject();
-        const QJsonObject userData = object.value(QStringLiteral("UserData")).toObject();
-
-        QVariantMap season;
-        season.insert(QStringLiteral("id"), id);
-        season.insert(QStringLiteral("name"), object.value(QStringLiteral("Name")).toString());
-        season.insert(QStringLiteral("indexNumber"),
-                      object.value(QStringLiteral("IndexNumber")).toInt());
-        season.insert(QStringLiteral("imageItemId"), id);
-        season.insert(QStringLiteral("imageTag"),
-                      imageTags.value(QStringLiteral("Primary")).toString());
-        season.insert(QStringLiteral("watched"),
-                      userData.value(QStringLiteral("Played")).toBool());
-        seasons.append(season);
-    }
-    setSeasons(seasons);
 }
 
 QVector<MediaItem> DetailController::parseItems(const QJsonArray &array)
@@ -819,6 +930,7 @@ QVariantMap DetailController::itemMapFor(const MediaItem &item)
     map.insert(QStringLiteral("hasTrailer"), !trailers.isEmpty());
     map.insert(QStringLiteral("posterItemId"), item.posterItemId);
     map.insert(QStringLiteral("posterTag"), item.posterTag);
+    map.insert(QStringLiteral("posterImageType"), item.posterImageType);
     map.insert(QStringLiteral("backdropItemId"), item.backdropItemId);
     map.insert(QStringLiteral("backdropTag"), item.backdropTag);
     map.insert(QStringLiteral("backdropIsPrimary"), item.backdropIsPrimary);
@@ -829,6 +941,7 @@ QVariantMap DetailController::itemMapFor(const MediaItem &item)
     map.insert(QStringLiteral("seasonEpisode"), item.seasonEpisodeLabel());
     map.insert(QStringLiteral("watched"), item.played);
     map.insert(QStringLiteral("favorite"), item.favorite);
+    map.insert(QStringLiteral("ratingState"), item.ratingState());
     map.insert(QStringLiteral("progress"), item.playedPercentage / 100.0);
     map.insert(QStringLiteral("positionTicks"), item.positionTicks);
     map.insert(QStringLiteral("childCount"), item.childCount);

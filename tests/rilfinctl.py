@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small client for Reel's test-only QLocalServer control channel."""
+"""Small client for Rilfin's test-only QLocalServer control channel."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ import time
 import uuid
 from pathlib import Path
 
-DEVICE_ID_PATH = Path("/tmp/opencode/reel-test-device-id")
+DEVICE_ID_PATH = Path("/tmp/opencode/rilfin-test-device-id")
 SCREENSHOT_DIR = Path("/tmp/opencode")
 
 
-class ReelControlError(RuntimeError):
+class RilfinControlError(RuntimeError):
     pass
 
 
@@ -28,10 +28,10 @@ def runtime_dir() -> Path:
 
 
 def socket_path(pid: int) -> Path:
-    override = os.environ.get("REEL_TEST_SOCKET")
+    override = os.environ.get("RILFIN_TEST_SOCKET")
     if override:
         return Path(override)
-    return runtime_dir() / f"reel-test-{pid}.sock"
+    return runtime_dir() / f"rilfin-test-{pid}.sock"
 
 
 def ensure_device_id() -> str:
@@ -46,20 +46,28 @@ def ensure_device_id() -> str:
     return value
 
 
+def test_credentials() -> tuple[str, str]:
+    """Return the throwaway test account, accepting the historic REEL_* names."""
+    user = os.environ.get("RILFIN_TEST_USER") or os.environ.get("REEL_TEST_USER", "")
+    password = (os.environ.get("RILFIN_TEST_PASS")
+                or os.environ.get("REEL_TEST_PASS", ""))
+    return user, password
+
+
 def test_environment() -> dict[str, str]:
     env = os.environ.copy()
-    env["REEL_TEST_DEVICE_ID"] = ensure_device_id()
-    env["REEL_TEST_DEVICE_NAME"] = "Reel test"
-    env["REEL_TEST_CONTROL"] = "1"
+    env["RILFIN_TEST_DEVICE_ID"] = ensure_device_id()
+    env["RILFIN_TEST_DEVICE_NAME"] = "Rilfin test"
+    env["RILFIN_TEST_CONTROL"] = "1"
     return env
 
 
-class ReelControl:
+class RilfinControl:
     def __init__(self, pid: int | None = None, timeout: float = 10.0):
         if pid is None:
-            pid = int(os.environ.get("REEL_PID", "0"))
+            pid = int(os.environ.get("RILFIN_PID", "0"))
         if pid <= 0:
-            raise ReelControlError("REEL_PID or an explicit pid is required")
+            raise RilfinControlError("RILFIN_PID or an explicit pid is required")
         self.pid = pid
         self.path = socket_path(pid)
         self.timeout = timeout
@@ -71,10 +79,10 @@ class ReelControl:
                 try:
                     self.send("state")
                     return
-                except (OSError, ReelControlError):
+                except (OSError, RilfinControlError):
                     pass
             time.sleep(0.1)
-        raise ReelControlError(f"control socket did not appear: {self.path}")
+        raise RilfinControlError(f"control socket did not appear: {self.path}")
 
     def send(self, command: str, timeout: float | None = None) -> dict:
         payload = (command.rstrip("\n") + "\n").encode()
@@ -91,7 +99,7 @@ class ReelControl:
         try:
             return json.loads(chunks.decode().splitlines()[0])
         except (IndexError, json.JSONDecodeError) as error:
-            raise ReelControlError(f"invalid control reply: {chunks!r}") from error
+            raise RilfinControlError(f"invalid control reply: {chunks!r}") from error
 
     def key(self, name: str) -> dict:
         return self.send(f"key {name}")
@@ -112,18 +120,30 @@ class ReelControl:
     def state(self) -> dict:
         reply = self.send("state")
         if not reply.get("ok"):
-            raise ReelControlError(f"state failed: {reply}")
+            raise RilfinControlError(f"state failed: {reply}")
         return reply
 
     def resize(self, width: int, height: int) -> dict:
         return self.send(f"resize {width} {height}")
+
+    def queue(self, item_ids: list[str]) -> dict:
+        return self.send("queue " + ",".join(item_ids))
+
+    def source(self, index: int) -> dict:
+        return self.send(f"source {index}")
+
+    def seek(self, seconds: float) -> dict:
+        return self.send(f"seek {seconds:.3f}")
+
+    def segments(self, items: list[dict] | dict) -> dict:
+        return self.send("segments " + json.dumps(items, separators=(",", ":")))
 
     def screenshot(self, name: str) -> str:
         SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
         path = SCREENSHOT_DIR / name
         reply = self.send(f"screenshot {path}")
         if not reply.get("ok"):
-            raise ReelControlError(f"screenshot failed: {reply}")
+            raise RilfinControlError(f"screenshot failed: {reply}")
         return str(path)
 
     def logout(self) -> dict:
@@ -138,7 +158,7 @@ class ReelControl:
             if predicate(last):
                 return last
             time.sleep(interval)
-        raise ReelControlError(f"timed out waiting for {description}: {last}")
+        raise RilfinControlError(f"timed out waiting for {description}: {last}")
 
     def login(self, username: str, password: str, server: str = "http://localhost:8096") -> None:
         self.wait_for(lambda s: not s["auth"]["authenticated"], 30, description="login screen")
@@ -171,7 +191,7 @@ def http_logout(server: str, token: str, device_id: str) -> None:
         headers={
             "Content-Type": "application/json",
             "Authorization": (
-                'MediaBrowser Client="Reel", Device="Reel test", '
+                'MediaBrowser Client="Rilfin", Device="Rilfin test", '
                 f'DeviceId="{device_id}", Version="0.1.0", Token="{token}"'
             ),
         },
@@ -190,7 +210,7 @@ def main() -> int:
     args = parser.parse_args()
     if not args.command:
         parser.error("a command is required, for example: state")
-    control = ReelControl(args.pid)
+    control = RilfinControl(args.pid)
     reply = control.send(" ".join(args.command))
     print(json.dumps(reply, indent=2))
     return 0 if reply.get("ok") else 1

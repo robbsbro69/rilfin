@@ -18,8 +18,12 @@ class ConfigStore : public QObject
     Q_PROPERTY(bool showInMediaControls READ showInMediaControls WRITE setShowInMediaControls NOTIFY showInMediaControlsChanged)
     Q_PROPERTY(QString playbackQuality READ playbackQuality WRITE setPlaybackQuality NOTIFY playbackQualityChanged)
     Q_PROPERTY(bool directPlayOnly READ isDirectPlayOnly WRITE setDirectPlayOnly NOTIFY directPlayOnlyChanged)
+    Q_PROPERTY(bool autoSkipSegments READ autoSkipSegments WRITE setAutoSkipSegments NOTIFY autoSkipSegmentsChanged)
     Q_PROPERTY(bool audioPassthrough READ audioPassthrough WRITE setAudioPassthrough NOTIFY audioPassthroughChanged)
     Q_PROPERTY(bool audioExclusive READ audioExclusive WRITE setAudioExclusive NOTIFY audioExclusiveChanged)
+    Q_PROPERTY(QString audioDevice READ audioDevice WRITE setAudioDevice NOTIFY audioDeviceChanged)
+    Q_PROPERTY(QString repeatMode READ repeatMode WRITE setRepeatMode NOTIFY queueModeChanged)
+    Q_PROPERTY(bool shuffleEnabled READ shuffleEnabled WRITE setShuffleEnabled NOTIFY queueModeChanged)
     Q_PROPERTY(QString hdrToneMapping READ hdrToneMapping WRITE setHdrToneMapping NOTIFY hdrToneMappingChanged)
     Q_PROPERTY(QString subtitleSize READ subtitleSize WRITE setSubtitleSize NOTIFY subtitleStyleChanged)
     Q_PROPERTY(QString subtitleBackground READ subtitleBackground WRITE setSubtitleBackground NOTIFY subtitleStyleChanged)
@@ -65,10 +69,18 @@ public:
     void setPlaybackQuality(const QString &quality);
     bool isDirectPlayOnly() const;
     void setDirectPlayOnly(bool directPlayOnly);
+    bool autoSkipSegments() const;
+    void setAutoSkipSegments(bool enabled);
     bool audioPassthrough() const;
     void setAudioPassthrough(bool enabled);
     bool audioExclusive() const;
     void setAudioExclusive(bool enabled);
+    QString audioDevice() const;
+    void setAudioDevice(const QString &device);
+    QString repeatMode() const;
+    void setRepeatMode(const QString &mode);
+    bool shuffleEnabled() const;
+    void setShuffleEnabled(bool enabled);
     QString hdrToneMapping() const;
     void setHdrToneMapping(const QString &mode);
     QString subtitleSize() const;
@@ -126,8 +138,11 @@ signals:
     void showInMediaControlsChanged();
     void playbackQualityChanged();
     void directPlayOnlyChanged();
+    void autoSkipSegmentsChanged();
     void audioPassthroughChanged();
     void audioExclusiveChanged();
+    void audioDeviceChanged();
+    void queueModeChanged();
     void hdrToneMappingChanged();
     void subtitleStyleChanged();
     void timeDisplayChanged();
@@ -150,8 +165,12 @@ private:
     bool m_showInMediaControls = true;
     QString m_playbackQuality = QStringLiteral("auto");
     bool m_directPlayOnly = false;
+    bool m_autoSkipSegments = false;
     bool m_audioPassthrough = false;
     bool m_audioExclusive = false;
+    QString m_audioDevice = QStringLiteral("auto");
+    QString m_repeatMode = QStringLiteral("off");
+    bool m_shuffleEnabled = false;
     QString m_hdrToneMapping = QStringLiteral("auto");
     QString m_subtitleSize = QStringLiteral("normal");
     QString m_subtitleBackground = QStringLiteral("translucent");

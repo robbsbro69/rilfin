@@ -18,15 +18,19 @@ public:
         Latest,
         Library,
         Episode,
+        PlaylistList,
+        Playlist,
     };
 
     enum Role {
         ItemIdRole = Qt::UserRole + 1,
+        PlaylistItemIdRole,
         TitleRole,
         SubtitleRole,
         YearRole,
         ImageItemIdRole,
         ImageTagRole,
+        ImageTypeRole,
         ProgressRole,
         ShowProgressRole,
         IsEpisodeRole,
@@ -52,6 +56,7 @@ public:
     void clear();
     const QVector<MediaItem> &items() const;
     Q_INVOKABLE QString itemIdAt(int row) const;
+    Q_INVOKABLE int indexOfItemId(const QString &itemId) const;
     Q_INVOKABLE qint64 positionTicksAt(int row) const;
 
 signals:

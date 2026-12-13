@@ -1,6 +1,6 @@
-# Reel — Handoff
+# Rilfin — Handoff
 
-Reel is a native Jellyfin desktop client for NixOS + Hyprland. It is C++20 +
+Rilfin is a native Jellyfin desktop client for NixOS + Hyprland. It is C++20 +
 Qt 6 Quick/QML + libmpv (`mpvqt`), with no web engine. This document is the
 maintainer handoff: architecture, test workflow, known issues and roadmap.
 
@@ -9,35 +9,51 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 ### Application wiring
 
 - `src/main.cpp` — forces the OpenGL Qt Quick renderer (required by `mpvqt`)
-  before `QGuiApplication`, sets the desktop file name (`reel`, or `reel-test`
-  when `REEL_TEST_CONTROL=1`), loads Inter from `REEL_FONT_DIR`, registers
-  `MpvItem` with the `Reel.Player` QML module and builds the QML engine.
+  before `QGuiApplication`, sets the desktop file name (`rilfin`, or `rilfin-test`
+  when `RILFIN_TEST_CONTROL=1`), loads Inter from `RILFIN_FONT_DIR`, registers
+  `MpvItem` with the `Rilfin.Player` QML module and builds the QML engine.
 - `src/app/backend.*` — owns every long-lived object: `ConfigStore`,
   `ImageDiskCache`, `ApiClient`, all controllers, `MprisController` and the
   Jellyfin image provider. Exposed to QML as the `app` context property.
-- `src/app/mpriscontroller.*` — exports `org.mpris.MediaPlayer2.reel` on the
-  session bus and caches artwork under `$XDG_CACHE_HOME/reel/mpris`. Test
-  instances use `org.mpris.MediaPlayer2.reel.test.p<pid>` so they cannot
-  collide with a real Reel instance.
+- `src/app/mpriscontroller.*` — exports `org.mpris.MediaPlayer2.rilfin` on the
+  session bus and caches artwork under `$XDG_CACHE_HOME/rilfin/mpris`. Test
+  instances use `org.mpris.MediaPlayer2.rilfin.test.p<pid>` so they cannot
+  collide with a real Rilfin instance.
 - `src/app/testcontrol.*` — test-only `QLocalServer` on
-  `$XDG_RUNTIME_DIR/reel-test-<pid>.sock`; see the test section below.
+  `$XDG_RUNTIME_DIR/rilfin-test-<pid>.sock`; see the test section below.
 
 ### Core
 
-- `src/core/configstore.*` — `$XDG_CONFIG_HOME/reel/config.json`, mode 0600,
+- `src/core/configstore.*` — `$XDG_CONFIG_HOME/rilfin/config.json`, mode 0600,
   atomic writes, stable device UUID, auth/session and preference persistence.
 - `src/core/apiclient.*` — one shared async `QNetworkAccessManager`, the
   `MediaBrowser` Authorization header, timeouts and typed errors. All HTTP is
   asynchronous and never blocks the UI thread.
 - `src/core/authmanager.*` — `POST /Users/AuthenticateByName`, validation via
   `GET /Users/Me`, session restore and `POST /Sessions/Logout`.
+- `src/core/liveupdates.*` — `QWebSocket` connection to Jellyfin's `/socket`
+  using the normal Authorization header (never a token query), keepalive,
+  reconnect backoff, and `LibraryChanged` / `UserDataChanged` parsing.
+  `Backend` debounces the events and refreshes Home, the open library, Detail
+  and Playlists, deferring UI refreshes while the player is active.
+- `src/core/librarycontroller.*` — `/Items` paging, sorting, played filters and
+  advanced genre/year/tag/official-rating/minimum-rating filters; facets come
+  from `/Items/Filters`. Filter selections are session state and reset when the
+  library changes.
 - `src/core/homecontroller.*` — `/UserViews`, `/UserItems/Resume`,
   `/Shows/NextUp`, `/Items/Latest`, Favorites and the rotating hero items,
-  plus persisted library order/visibility.
+  plus persisted library order/visibility. `refreshQuietly()` reloads in place
+  without clearing rows; `revision`/`loadedAtMs` expose refresh state.
 - `src/core/detailcontroller.*` — `/Items/{id}`, seasons/episodes, similar
-  titles, watched/favorite mutations and play/resume labels.
+  titles, BoxSet contents (`/Items?parentId=…`), watched/favorite/rating
+  mutations and play/resume labels.
 - `src/core/personcontroller.*` — person metadata and their library titles
   (`/Items?personIds=...&recursive=true`).
+- `src/core/playlistcontroller.*` — playlist list, entries with
+  `PlaylistItemId`, create/add/remove/move/delete, and the options used by the
+  Detail "Add to playlist" menu. Playlists are user content; no admin APIs.
+- `src/core/playlistqueue.*` — plain, testable ordered queue used by
+  `PlaybackController::playQueue` for Play all, next/previous and Up Next.
 - `src/core/librarycontroller.*` — paged `/Items` grid with sort/filter state.
 - `src/core/searchcontroller.*` — 250 ms debounce, stale-request cancellation.
 - `src/core/settingscontroller.*` — preferences (languages, playback quality,
@@ -59,10 +75,10 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
   4 MiB in-memory decoded-image `QCache`, a small worker pool and Authorization
   headers. Trickplay tiles use a separate 24 MB in-memory cache cleared when
   playback stops. Test-control `state` exposes cache cost/count/limits.
-- `src/images/imagecache.*` — disk LRU cache at `$XDG_CACHE_HOME/reel/images`
+- `src/images/imagecache.*` — disk LRU cache at `$XDG_CACHE_HOME/rilfin/images`
   with a configurable byte limit and a Clear cache operation.
 - `src/images/iconprovider.*` — tinting SVG provider for the vendored Phosphor
-  icon set and the Reel mark.
+  icon set and the Rilfin mark.
 
 ### Player
 
@@ -74,8 +90,11 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
   `hwdec=auto-safe`, OpenGL), maps Jellyfin audio and subtitle streams to mpv
   track ids, handles external subtitle URLs, resume, preferred languages,
   audio passthrough/exclusive output, HDR tone mapping, playback speed,
-  aspect/zoom, subtitle delay/style, chapters, previous/next episode, time
-  display, buffered ranges, Skip intro/credits and Up Next, and reports
+  aspect/zoom, subtitle delay/style, chapters, previous/next episode, the
+  total-duration and inline end-time display, buffered ranges, Skip
+  intro/credits, auto-skip, repeat/shuffle queues, media-source selection,
+  audio output devices, remote subtitle search/download, and the 20-second Up
+  Next prompt, and reports
   `/Sessions/Playing`, `/Progress`, `/Stopped` with the PlaySessionId,
   MediaSourceId and PlayMethod.
   Stream/subtitle/transcode auth goes through mpv `http-header-fields`, never
@@ -96,8 +115,8 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
   tokens. Theme/accent/appearance changes apply live.
 - `qml/Main.qml` — window, shell, active section routing, Detail/Person and
   player overlay layering, focus reclamation.
-- `qml/screens/` — Home, Library, Detail, Person, Search, Favorites, Settings,
-  Login.
+- `qml/screens/` — Home, Library, Detail, Person, Search, Favorites, Playlists,
+  Playlist, Settings, Login. Collections/box sets reuse Library and Detail.
 - `qml/components/` — NavRail, MediaRow/MediaTile/MediaGrid, HeroBanner,
   PlayerOverlay, SeekBar, TrackMenus, dialogs, skeletons and shared inputs.
 - The seek bar keeps its accent fill and handle on the real playback position;
@@ -107,68 +126,82 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 
 ### Test control channel and suites
 
-When `REEL_TEST_CONTROL=1`, Reel listens on
-`$XDG_RUNTIME_DIR/reel-test-<pid>.sock` and answers one-line commands:
+When `RILFIN_TEST_CONTROL=1`, Rilfin listens on
+`$XDG_RUNTIME_DIR/rilfin-test-<pid>.sock` and answers one-line commands:
 `key`, `text`, `click`, `hover`, `pointer <action> <item> <x> <y>`,
 `screenshot`, `state`, `resize`, `wheel`, `frameStats`, `render`,
 `framePump`, `frameStatsReset`, `memoryTrim`, `accessibility <objectName>`,
-`play <itemId>`, `rect <objectName>` and `logout`. `state` returns screen/focus,
+`play <itemId>`, `queue <id>,<id>`, `source <index>`, `seek <seconds>`,
+`segments <json>`, `rect <objectName>` and `logout`. `state` returns screen/focus,
 player state, open menus, seek-bar
 fractions, Home/grid scroll, themes, libraries, settings, image-cache counters,
 Home tile image counts and RSS/PSS. `key` accepts modifiers such as
 `Shift+Tab`, `Ctrl+A` and `Ctrl+V`. Test instances get the Wayland app id
-`reel-test`; the Python harness polls `hyprctl clients -j` for that class and
+`rilfin-test`; the Python harness polls `hyprctl clients -j` for that class and
 PID, moves the window to workspace 9 silently (five attempts) and fails if it
 cannot.
 
 C++ suites (`nix develop -c bash -c 'cmake -B build -G Ninja
--DREEL_BUILD_TESTS=ON && cmake --build build'`):
+-DRILFIN_BUILD_TESTS=ON && cmake --build build'`):
 
 | Binary | Needs live server |
 | --- | --- |
-| `build/reel_auth_live_test` | yes |
-| `build/reel_home_live_test` | yes |
-| `build/reel_detail_live_test` | yes |
-| `build/reel_features_live_test` | yes |
-| `build/reel_person_live_test` | yes |
-| `build/reel_segments_test` | no |
-| `build/reel_trickplay_test` | no |
-| `build/reel_theme_test` | no |
-| `build/reel_playback_test` | no |
-| `build/reel_playback_live_test` | yes |
+| `build/rilfin_auth_live_test` | yes |
+| `build/rilfin_home_live_test` | yes |
+| `build/rilfin_detail_live_test` | yes |
+| `build/rilfin_features_live_test` | yes |
+| `build/rilfin_person_live_test` | yes |
+| `build/rilfin_segments_test` | no |
+| `build/rilfin_trickplay_test` | no |
+| `build/rilfin_theme_test` | no |
+| `build/rilfin_playback_test` | no |
+| `build/rilfin_playback_live_test` | yes |
+| `build/rilfin_playlists_live_test` | yes |
+| `build/rilfin_liveupdates_test` | no |
+| `build/rilfin_liveupdates_live_test` | yes |
 
-Live C++ tests require a throwaway Jellyfin account in `REEL_TEST_USER` and
-`REEL_TEST_PASS` (exported in the environment, never echoed). They reuse the
-device id in `/tmp/opencode/reel-test-device-id`, send `Device="Reel test"`,
+Live C++ tests require a throwaway Jellyfin account in `RILFIN_TEST_USER` and
+`RILFIN_TEST_PASS` (exported in the environment, never echoed). They reuse the
+device id in `/tmp/opencode/rilfin-test-device-id`, send `Device="Rilfin test"`,
 use temporary XDG config/cache directories and log out in an RAII guard:
 
 ```bash
-export REEL_TEST_USER='...'   # throwaway account, never the real user
-export REEL_TEST_PASS='...'
-nix develop -c build/reel_auth_live_test
-nix develop -c build/reel_home_live_test
-nix develop -c build/reel_detail_live_test
-nix develop -c build/reel_features_live_test
-nix develop -c build/reel_person_live_test
-nix develop -c build/reel_segments_test
-nix develop -c build/reel_trickplay_test
-nix develop -c build/reel_theme_test
-nix develop -c build/reel_playback_test
-nix develop -c build/reel_playback_live_test
+export RILFIN_TEST_USER='...'   # throwaway account, never the real user
+export RILFIN_TEST_PASS='...'
+nix develop -c build/rilfin_auth_live_test
+nix develop -c build/rilfin_home_live_test
+nix develop -c build/rilfin_detail_live_test
+nix develop -c build/rilfin_features_live_test
+nix develop -c build/rilfin_person_live_test
+nix develop -c build/rilfin_segments_test
+nix develop -c build/rilfin_trickplay_test
+nix develop -c build/rilfin_theme_test
+nix develop -c build/rilfin_playback_test
+nix develop -c build/rilfin_playback_live_test
+nix develop -c build/rilfin_playlists_live_test
+nix develop -c build/rilfin_liveupdates_test
+nix develop -c build/rilfin_liveupdates_live_test
 ```
 
 UI suite (fresh XDG config/cache, logs in with the test account, logs out in
 `finally`):
 
 ```bash
-nix develop -c python3 tests/ui_live.py <section> --binary result/bin/reel
+nix develop -c python3 tests/ui_live.py <section> --binary result/bin/rilfin
 ```
 
 Sections: `library`, `search`, `settings`, `player`, `seekbar`, `scroll`,
 `focus`, `mpris`, `favorites`, `milestone3`, `milestone32`, `memory`, `ux`,
-`images`, `playbackParity`.
-Some sections need a session D-Bus (`mpris`) or live trickplay/segment data for
-their full path. `memory` checks the image-cache caps and a 20 s idle PSS
+`images`, `playbackParity`, `playlists`, `collections`, `refresh`, `upNext`,
+`skip`, `queueModes`, `remoteSubtitles`, `filters` and `ratings`. Some sections
+need a session D-Bus
+(`mpris`) or live trickplay/segment data for their full path. `upNext` uses
+real episodes and queued movies; `skip` injects synthetic segments through the
+control channel because this server has no segment provider. `queueModes`
+checks repeat/shuffle and automatic wrapping; `remoteSubtitles` checks the
+provider-unavailable path on this server; `filters` exercises genre and
+minimum-rating filters at 1920 and 960; `ratings` exercises like/dislike/clear
+and the narrow Detail action row. `memory` checks the image-cache caps and a 20 s idle PSS
 growth bound. `ux` checks accessibility roles/names, tab order, text editing,
 copy/paste and the hero/detail controls.
 
@@ -176,13 +209,13 @@ copy/paste and the hero/detail controls.
 aggregates PSS/RSS by mapping category, writes raw snapshots and JSON under
 `/tmp/opencode/mem`, and can optionally scroll Home once to load row artwork.
 
-Never read or copy `~/.config/reel/config.json`. Never use synthetic input or
-screenshot tools; drive the app through `tests/reelctl.py` only.
+Never read or copy `~/.config/rilfin/config.json`. Never use synthetic input or
+screenshot tools; drive the app through `tests/rilfinctl.py` only.
 
 ## Known issues
 
-- **Home idle memory is over target.** The latest Milestone 5.6 measurement is a
-  raw median of PSS 218,342 kB (213.2 MiB) and RSS 253,504 kB (247.5 MiB) over
+- **Home idle memory is over target.** The latest Milestone 7 measurement is a
+  raw median of PSS 226,631 kB (221.3 MiB) and RSS 260,376 kB (254.3 MiB) over
   three runs at a Hyprland tiled size of 1900×1032 (1920×1080 requested).
   The budget is PSS ≤ 200 MB. This is raw, measured and not normalised.
   Remaining cost is mostly Qt Quick scene-graph/swapchain and NVIDIA driver
@@ -198,8 +231,11 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
   roughly 45 MB above the Home baseline. Decoder buffers are freed and the
   value is stable (no growing leak).
 - **No trickplay or MediaSegments data on the current server.** Seek-preview
-  thumbnails and Skip intro/credits are implemented and unit-tested but the
-  empty-server fallbacks are what the live tests exercise here.
+  thumbnails and Skip intro/credits are implemented and unit-tested. The UI
+  suite now injects synthetic segments through the test control channel to
+  verify the skip button, auto-skip and manual seek; the empty-server fallback
+  is still what a real run shows here. Up Next itself is time-based and does
+  not require segment data.
 - **Transcoding depends on the server.** Quality presets ask Jellyfin for an
   HLS transcode when the file is above the limit or incompatible. Direct play
   only mode refuses those items. The test server has no multi-version items, so
@@ -214,18 +250,52 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
   HDR items and the selected mapping is applied and reported in stats.
 - **Mini player is not a compositor PiP window.** It shrinks the main window to
   480×270 and shows a compact control bar. Wayland/Hyprland does not guarantee
-  always-on-top, so Reel does not force it. Pressing `P` in fullscreen exits
+  always-on-top, so Rilfin does not force it. Pressing `P` in fullscreen exits
   fullscreen first.
-- **Remote subtitle search/download is not implemented yet.** Jellyfin exposes
+- **Remote subtitle search requires permission and a provider.** Rilfin uses
   `/Items/{id}/RemoteSearch/Subtitles/{language}` and its download counterpart,
-  but the test account receives HTTP 403 and no subtitle provider is configured,
-  so it could not be verified. Local, embedded and external subtitles work.
+  then refreshes and selects the downloaded track. In Jellyfin 10.11 the
+  endpoint requires the user's `EnableSubtitleManagement` permission; the test
+  account receives HTTP 403, so the live test verifies the clear denied-state
+  message instead of results. The server also needs a configured subtitle
+  provider (for example the Open Subtitles plugin). Results now include the
+  provider language, hash-match indicator, framerate, rating and downloads and
+  are sorted with hash matches first. Language input is normalized to ISO
+  639-3 (`en`/`English` → `eng`). Local, embedded and external subtitles work.
+- **Subtitle sync.** The subtitles menu has “Sync subtitles…” with offset
+  earlier/later 0.1/1/10 s and drift speed ±1%/reset. Offset range is ±300 s.
+  `Z` = earlier, `X` = later, `Shift+Z` = reset. Burned-in subtitles cannot be
+  moved; if the movie/episode already has an embedded English track (common in
+  CR WEB-DL anime releases), select that instead of downloading one. Preferred
+  language matching now understands aliases (`en`/`CR_English` for `eng`) and
+  auto-selects a matching external track when no embedded track matches.
 - **Remote trailers.** Web-page trailer URLs need an external resolver such as
   yt-dlp in mpv; direct video URLs work. Credentials are never sent to
   external hosts.
+- **Library filter facets.** Filters use the legacy `/Items/Filters` endpoint,
+  which exposes genres, tags, official ratings and years but not studios. Filter
+  selections are session state and reset when switching libraries; the tag list
+  is created only while the filter panel is open.
 - **Mixed or empty libraries** (for example `Anime Movies` on this server)
   keep the neutral fallback icon; libraries the user hides stay hidden even if
   they later gain items.
+- **Playlist images.** Jellyfin reports a Primary image tag for playlists on
+  this server but returns HTTP 404 for the image endpoint. Rilfin shows a playlist
+  placeholder icon instead of requesting a broken image.
+- **Server administration is unsupported by design.** No library scan or
+  refresh, metadata editing, user/key management, server settings or collection
+  create/delete; see README. Collections are browse-only and playlists are
+  limited to the signed-in user's own content.
+- **Refresh cannot force a Jellyfin scan.** `R`, the Library refresh button,
+  window-focus refresh, WebSocket events and the 30 s polling fallback only
+  reload Rilfin's view. Files copied into a library folder still need a Jellyfin
+  scan before any client can show them.
+- **Live updates use header authentication.** The socket connects with the
+  normal `Authorization` header and `?deviceId=` only. If a server rejects that,
+  Rilfin stays on the focus/manual/30 s polling fallback rather than putting a
+  token in a URL. UserDataChanged is verified live; this server emits
+  LibraryChanged during scans, which the parser and tests cover but the test
+  account cannot trigger without an admin scan.
 - **Hidden-workspace rendering.** Workspace 9 does not render frames while
   unfocused, so scroll timings were measured under a private Xvfb/llvmpipe
   display with the test frame pump; production rendering is the NVIDIA GPU.
@@ -235,7 +305,7 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
 - **MPRIS tests** need a session D-Bus and `busctl`; the service is registered
   only while the Settings toggle is on. Test instances use a PID-specific
   service name.
-- **Test credentials** must come from `REEL_TEST_USER` / `REEL_TEST_PASS`.
+- **Test credentials** must come from `RILFIN_TEST_USER` / `RILFIN_TEST_PASS`.
   Agents must stop rather than work around missing credentials.
 
 ## Prioritised roadmap
@@ -250,18 +320,17 @@ screenshot tools; drive the app through `tests/reelctl.py` only.
    loading the static Inter TTC.
 2. **Music library** — audio items, albums/artists, queue and a now-playing
    surface; reuse the existing API client, image cache and player reporting.
-3. **Collections and playlists screens** — browse box sets and playlists,
-   add/remove items, and make Home rows link into them.
-4. **Multiple servers and profiles** — per-server configs, quick account
+3. **Multiple servers and profiles** — per-server configs, quick account
    switching and isolated caches, without mixing tokens or artwork.
-5. **Offline downloads** — queue direct-play files, track progress and play
+4. **Offline downloads** — queue direct-play files, track progress and play
    downloaded media without the server, then sync playback position.
-6. **Playback parity** — Milestone 5.1–5.4 and 5.6 cover transcoding/quality,
-   audio passthrough, HDR tone mapping, speed, aspect/zoom, subtitles, chapters,
-   time display, buffered ranges, episode navigation and mini player.
-   Remaining: remote subtitle search/download, a media-source/version picker,
-   repeat/shuffle and cast/remote-player control.
-7. **Android and remote control** — a companion remote/second-screen path
+5. **Playback parity** — transcoding/quality, audio passthrough, HDR tone
+   mapping, speed, aspect/zoom, subtitles, chapters, time display, buffered
+   ranges, episode navigation, mini player, remote subtitle search/download,
+   media-source/version selection, audio output devices and repeat/shuffle are
+   implemented. Remaining: cast/remote-player control and a persistent queue
+   across launches.
+6. **Android and remote control** — a companion remote/second-screen path
    (network control of an existing session), keeping the desktop client the
    source of truth and avoiding a second player stack.
 

@@ -55,12 +55,12 @@ QByteArray iconBytes(const QString &name)
         file = phosphorNames().value(base, base) + QStringLiteral("-fill");
     }
     const QStringList paths{
-        QStringLiteral(":/qt/qml/Reel/qml/assets/icons/phosphor/%1.svg").arg(file),
-        QStringLiteral(":/qt/qml/Reel/qml/assets/icons/phosphor/%1.svg")
+        QStringLiteral(":/qt/qml/Rilfin/qml/assets/icons/phosphor/%1.svg").arg(file),
+        QStringLiteral(":/qt/qml/Rilfin/qml/assets/icons/phosphor/%1.svg")
             .arg(file.endsWith(QStringLiteral("-fill"))
                      ? file.left(file.size() - 5)
                      : file),
-        QStringLiteral(":/qt/qml/Reel/qml/assets/brand/%1.svg").arg(name),
+        QStringLiteral(":/qt/qml/Rilfin/qml/assets/brand/%1.svg").arg(name),
     };
     for (const QString &path : paths) {
         QFile fileHandle(path);

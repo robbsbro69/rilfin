@@ -7,6 +7,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -257,6 +258,17 @@ QString MediaItem::remainingLabel() const
     return QStringLiteral("<1m left");
 }
 
+QString MediaItem::ratingState() const
+{
+    if (likes > 0) {
+        return QStringLiteral("like");
+    }
+    if (likes < 0) {
+        return QStringLiteral("dislike");
+    }
+    return QStringLiteral("none");
+}
+
 QString MediaItem::ratingLabel() const
 {
     if (!officialRating.isEmpty()) {
@@ -406,6 +418,7 @@ MediaItem MediaItem::fromJson(const QJsonObject &object)
 {
     MediaItem item;
     item.id = object.value(QStringLiteral("Id")).toString();
+    item.playlistItemId = object.value(QStringLiteral("PlaylistItemId")).toString();
     item.name = object.value(QStringLiteral("Name")).toString();
     item.seriesName = object.value(QStringLiteral("SeriesName")).toString();
     item.seriesId = object.value(QStringLiteral("SeriesId")).toString();
@@ -483,6 +496,13 @@ MediaItem MediaItem::fromJson(const QJsonObject &object)
             static_cast<qint64>(sourceObject.value(QStringLiteral("RunTimeTicks")).toDouble());
         source.streams =
             parseStreams(sourceObject.value(QStringLiteral("MediaStreams")).toArray());
+        for (const MediaStreamInfo &stream : std::as_const(source.streams)) {
+            if (stream.type == QStringLiteral("Video")) {
+                source.width = stream.width;
+                source.height = stream.height;
+                break;
+            }
+        }
         if (!source.id.isEmpty() || !source.path.isEmpty()) {
             item.mediaSources.append(source);
         }
@@ -494,6 +514,10 @@ MediaItem MediaItem::fromJson(const QJsonObject &object)
         userData.value(QStringLiteral("PlaybackPositionTicks")).toDouble());
     item.played = userData.value(QStringLiteral("Played")).toBool();
     item.favorite = userData.value(QStringLiteral("IsFavorite")).toBool();
+    const QJsonValue likes = userData.value(QStringLiteral("Likes"));
+    if (!likes.isUndefined() && !likes.isNull()) {
+        item.likes = likes.toBool() ? 1 : -1;
+    }
     item.playedPercentage = userData.value(QStringLiteral("PlayedPercentage")).toDouble();
     if (item.playedPercentage <= 0.0 && item.runtimeTicks > 0 && item.positionTicks > 0) {
         item.playedPercentage =
@@ -517,23 +541,29 @@ MediaItem MediaItem::fromJson(const QJsonObject &object)
     if (!ownPrimary.isEmpty()) {
         item.primaryItemId = item.id;
         item.primaryTag = ownPrimary;
+        item.primaryImageType = QStringLiteral("Primary");
     } else if (!seriesPrimary.isEmpty() && !item.seriesId.isEmpty()) {
         item.primaryItemId = item.seriesId;
         item.primaryTag = seriesPrimary;
+        item.primaryImageType = QStringLiteral("Primary");
     } else if (!parentPrimaryTag.isEmpty()) {
         item.primaryItemId = parentPrimaryItemId;
         item.primaryTag = parentPrimaryTag;
+        item.primaryImageType = QStringLiteral("Primary");
     } else if (!parentThumbTag.isEmpty()) {
         item.primaryItemId = parentThumbItemId;
         item.primaryTag = parentThumbTag;
+        item.primaryImageType = QStringLiteral("Thumb");
     }
 
     if (item.isEpisode() && !seriesPrimary.isEmpty() && !item.seriesId.isEmpty()) {
         item.posterItemId = item.seriesId;
         item.posterTag = seriesPrimary;
+        item.posterImageType = QStringLiteral("Primary");
     } else if (!item.primaryTag.isEmpty()) {
         item.posterItemId = item.primaryItemId;
         item.posterTag = item.primaryTag;
+        item.posterImageType = item.primaryImageType;
     }
 
     if (!parentThumbTag.isEmpty() && !parentThumbItemId.isEmpty()) {
@@ -559,6 +589,22 @@ MediaItem MediaItem::fromJson(const QJsonObject &object)
         item.backdropItemId = item.primaryItemId;
         item.backdropTag = item.primaryTag;
         item.backdropIsPrimary = !item.primaryTag.isEmpty();
+    }
+
+    // Jellyfin's own clients fall back to a backdrop (and then a thumb) when an
+    // item has no poster, so a series that only has artwork of another type
+    // still shows a tile instead of a placeholder. Keep the image type with the
+    // item id and tag: the tag only matches the image of that type.
+    if (item.posterTag.isEmpty() && !item.backdropTag.isEmpty()) {
+        item.posterItemId = item.backdropItemId;
+        item.posterTag = item.backdropTag;
+        item.posterImageType = item.backdropIsPrimary ? QStringLiteral("Primary")
+                                                      : QStringLiteral("Backdrop");
+    }
+    if (item.posterTag.isEmpty() && !item.thumbTag.isEmpty()) {
+        item.posterItemId = item.thumbItemId;
+        item.posterTag = item.thumbTag;
+        item.posterImageType = QStringLiteral("Thumb");
     }
 
     if (!ownLogo.isEmpty()) {

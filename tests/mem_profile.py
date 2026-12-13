@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Profile Reel Home idle RSS/PSS and attribute it by smaps mapping.
+"""Profile Rilfin Home idle RSS/PSS and attribute it by smaps mapping.
 
-Uses the in-app test control channel (through ReelApp) only. Samples live
+Uses the in-app test control channel (through RilfinApp) only. Samples live
 memory at fixed intervals, writes raw smaps snapshots and a JSON/text summary
-under /tmp/opencode/mem, and always logs out/cleans up through ReelApp.
+under /tmp/opencode/mem, and always logs out/cleans up through RilfinApp.
 
 Examples:
-    python3 tests/mem_profile.py --binary result/bin/reel
-    python3 tests/mem_profile.py --scenario all --binary result/bin/reel
+    python3 tests/mem_profile.py --binary result/bin/rilfin
+    python3 tests/mem_profile.py --scenario all --binary result/bin/rilfin
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from reelctl import ReelControl, test_environment  # noqa: E402
-from ui_live import ReelApp, place_on_test_workspace  # noqa: E402
+from rilfinctl import RilfinControl, test_credentials, test_environment  # noqa: E402
+from ui_live import RilfinApp, place_on_test_workspace  # noqa: E402
 
 OUT_ROOT = Path("/tmp/opencode/mem")
 MAPPING_RE = re.compile(
@@ -34,32 +34,32 @@ FIELD_RE = re.compile(r"^(Size|Rss|Pss):\s+(\d+) kB$")
 
 SCENARIOS = {
     "normal": {},
-    "no-font": {"REEL_FONT_DIR": str(OUT_ROOT / "empty-fonts")},
+    "no-font": {"RILFIN_FONT_DIR": str(OUT_ROOT / "empty-fonts")},
     "no-mpris": {},
 }
 
 
 class LoginApp:
-    """Launch Reel without signing in, with fresh config/cache dirs."""
+    """Launch Rilfin without signing in, with fresh config/cache dirs."""
 
     def __init__(self, binary: Path, extra_env: dict[str, str]):
-        self.root = Path(tempfile.mkdtemp(prefix="reel-login.", dir="/tmp/opencode"))
+        self.root = Path(tempfile.mkdtemp(prefix="rilfin-login.", dir="/tmp/opencode"))
         env = test_environment()
         env["XDG_CONFIG_HOME"] = str(self.root / "config")
         env["XDG_CACHE_HOME"] = str(self.root / "cache")
         env.pop("DISPLAY", None)
         env["QT_ASSUME_STDERR_HAS_CONSOLE"] = "1"
         env.update(extra_env)
-        self.log_path = self.root / "reel.log"
+        self.log_path = self.root / "rilfin.log"
         self.log = open(self.log_path, "wb")
         self.proc = subprocess.Popen(
             [str(binary)], env=env, stdout=self.log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=True)
-        self.ctl = ReelControl(self.proc.pid)
+        self.ctl = RilfinControl(self.proc.pid)
         try:
             self.ctl.wait_until_ready(30)
             if not place_on_test_workspace(self.proc.pid):
-                raise SystemExit("could not move the reel-test window to workspace 9")
+                raise SystemExit("could not move the rilfin-test window to workspace 9")
             self.ctl.wait_for(lambda s: not s["auth"]["authenticated"], 15,
                               description="login screen")
         except BaseException:
@@ -159,7 +159,7 @@ def parse_smaps(pid: int) -> dict:
     }
 
 
-def summarize(pid: int, label: str, app: ReelApp) -> dict:
+def summarize(pid: int, label: str, app: RilfinApp) -> dict:
     smaps = parse_smaps(pid)
     state = app.ctl.state()
     memory = state.get("memory", {})
@@ -201,9 +201,9 @@ def run_scenario(scenario: str, stage: str, binary: Path, size: tuple[int, int],
     if stage == "login":
         app = LoginApp(binary, env)
     elif scenario == "no-mpris":
-        app = ReelApp(binary, extra_env=env, config={"showInMediaControls": False})
+        app = RilfinApp(binary, extra_env=env, config={"showInMediaControls": False})
     else:
-        app = ReelApp(binary, extra_env=env)
+        app = RilfinApp(binary, extra_env=env)
     records = []
     try:
         if stage == "home":
@@ -230,7 +230,7 @@ def run_scenario(scenario: str, stage: str, binary: Path, size: tuple[int, int],
         time.sleep(0.3)
         records.append(summarize(app.proc.pid, f"{label}-trim", app))
         app.shot(f"mem-{stage}-{scenario}.png")
-        log_path = OUT_ROOT / f"{label}-reel.log"
+        log_path = OUT_ROOT / f"{label}-rilfin.log"
         log_path.write_text(app.log_text())
         gl_lines = [line for line in app.log_text().splitlines()
                     if any(key in line for key in
@@ -248,7 +248,7 @@ def run_scenario(scenario: str, stage: str, binary: Path, size: tuple[int, int],
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path,
-                        default=Path(os.environ.get("REEL_BINARY", "result/bin/reel")))
+                        default=Path(os.environ.get("RILFIN_BINARY", "result/bin/rilfin")))
     parser.add_argument("--scenario", default="normal",
                         choices=[*SCENARIOS, "all"])
     parser.add_argument("--stage", default="home", choices=["home", "login"],
@@ -261,10 +261,9 @@ def main() -> int:
                         help="scroll through Home once so all row artwork loads")
     args = parser.parse_args()
 
-    for name in ("REEL_TEST_USER", "REEL_TEST_PASS"):
-        if not os.environ.get(name):
-            print(f"{name} must be set", file=sys.stderr)
-            return 2
+    if not all(test_credentials()):
+        print("RILFIN_TEST_USER and RILFIN_TEST_PASS must be set", file=sys.stderr)
+        return 2
     if not args.binary.exists():
         print(f"binary not found: {args.binary}", file=sys.stderr)
         return 2

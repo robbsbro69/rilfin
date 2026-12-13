@@ -14,6 +14,8 @@ class MpvItem : public MpvAbstractItem
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
+    Q_PROPERTY(QVariantList audioDevices READ audioDevices NOTIFY audioDevicesChanged)
+    Q_PROPERTY(QString audioDevice READ audioDevice WRITE setAudioDevice NOTIFY audioDeviceChanged)
     Q_PROPERTY(QString hwdecCurrent READ hwdecCurrent NOTIFY hwdecChanged)
     Q_PROPERTY(QString videoCodec READ videoCodec NOTIFY codecsChanged)
     Q_PROPERTY(QString audioCodec READ audioCodec NOTIFY codecsChanged)
@@ -36,6 +38,9 @@ public:
     void setVolume(int volume);
     bool muted() const;
     void setMuted(bool muted);
+    QVariantList audioDevices() const;
+    QString audioDevice() const;
+    void setAudioDevice(const QString &device);
     QString hwdecCurrent() const;
     QString videoCodec() const;
     QString audioCodec() const;
@@ -50,7 +55,8 @@ public:
     Q_INVOKABLE void load(const QString &url);
     Q_INVOKABLE void addSubtitle(const QString &url,
                                  const QString &title,
-                                 const QString &language);
+                                 const QString &language,
+                                 bool select = false);
     Q_INVOKABLE void seekAbsolute(double seconds);
     Q_INVOKABLE void setAudioTrack(int mpvId);
     Q_INVOKABLE void setSubtitleTrack(int mpvId);
@@ -61,6 +67,8 @@ signals:
     void pausedChanged();
     void volumeChanged();
     void mutedChanged();
+    void audioDevicesChanged();
+    void audioDeviceChanged();
     void hwdecChanged();
     void codecsChanged();
     void videoSizeChanged();
@@ -84,6 +92,8 @@ private:
     bool m_paused = false;
     int m_volume = 100;
     bool m_muted = false;
+    QVariantList m_audioDevices;
+    QString m_audioDevice = QStringLiteral("auto");
     QString m_hwdecCurrent;
     QString m_videoCodec;
     QString m_audioCodec;

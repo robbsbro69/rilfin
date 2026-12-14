@@ -60,6 +60,8 @@ stdenv.mkDerivation (finalAttrs: {
 
   meta = {
     description = "Native Jellyfin desktop client built with Qt Quick and libmpv";
+    homepage = "https://github.com/robbsbro69/rilfin";
+    license = lib.licenses.gpl3Plus;
     mainProgram = "rilfin";
     platforms = lib.platforms.linux;
   };

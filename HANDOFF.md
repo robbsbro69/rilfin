@@ -162,8 +162,10 @@ C++ suites (`nix develop -c bash -c 'cmake -B build -G Ninja
 
 Live C++ tests require a throwaway Jellyfin account in `RILFIN_TEST_USER` and
 `RILFIN_TEST_PASS` (exported in the environment, never echoed). They reuse the
-device id in `/tmp/opencode/rilfin-test-device-id`, send `Device="Rilfin test"`,
-use temporary XDG config/cache directories and log out in an RAII guard:
+device id in `$RILFIN_TEST_DIR/rilfin-test-device-id`, send
+`Device="Rilfin test"`, use temporary XDG config/cache directories and log out
+in an RAII guard. `RILFIN_TEST_DIR` defaults to `/tmp/opencode` when that
+directory exists and otherwise to the system temp directory.
 
 ```bash
 export RILFIN_TEST_USER='...'   # throwaway account, never the real user
@@ -207,7 +209,7 @@ copy/paste and the hero/detail controls.
 
 `tests/mem_profile.py` samples `/proc/<pid>/smaps` at a fixed schedule,
 aggregates PSS/RSS by mapping category, writes raw snapshots and JSON under
-`/tmp/opencode/mem`, and can optionally scroll Home once to load row artwork.
+`$RILFIN_TEST_DIR/mem`, and can optionally scroll Home once to load row artwork.
 
 Never read or copy `~/.config/rilfin/config.json`. Never use synthetic input or
 screenshot tools; drive the app through `tests/rilfinctl.py` only.

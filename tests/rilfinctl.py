@@ -8,12 +8,28 @@ import json
 import os
 import socket
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
 
-DEVICE_ID_PATH = Path("/tmp/opencode/rilfin-test-device-id")
-SCREENSHOT_DIR = Path("/tmp/opencode")
+
+def test_root() -> Path:
+    """Shared scratch directory for control-channel artefacts.
+
+    ``RILFIN_TEST_DIR`` wins. Otherwise use ``/tmp/opencode`` when it already
+    exists (the agent workflow on this machine) and fall back to the system
+    temp directory everywhere else.
+    """
+    override = os.environ.get("RILFIN_TEST_DIR")
+    if override:
+        return Path(override)
+    preferred = Path(tempfile.gettempdir()) / "opencode"
+    return preferred if preferred.is_dir() else Path(tempfile.gettempdir())
+
+
+DEVICE_ID_PATH = test_root() / "rilfin-test-device-id"
+SCREENSHOT_DIR = test_root()
 
 
 class RilfinControlError(RuntimeError):

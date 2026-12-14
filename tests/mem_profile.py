@@ -3,7 +3,8 @@
 
 Uses the in-app test control channel (through RilfinApp) only. Samples live
 memory at fixed intervals, writes raw smaps snapshots and a JSON/text summary
-under /tmp/opencode/mem, and always logs out/cleans up through RilfinApp.
+under $RILFIN_TEST_DIR/mem (default: the test root chosen by rilfinctl), and
+always logs out/cleans up through RilfinApp.
 
 Examples:
     python3 tests/mem_profile.py --binary result/bin/rilfin
@@ -24,10 +25,11 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rilfinctl import RilfinControl, test_credentials, test_environment  # noqa: E402
+from rilfinctl import (RilfinControl, test_credentials, test_environment,
+                       test_root)  # noqa: E402
 from ui_live import RilfinApp, place_on_test_workspace  # noqa: E402
 
-OUT_ROOT = Path("/tmp/opencode/mem")
+OUT_ROOT = test_root() / "mem"
 MAPPING_RE = re.compile(
     r"^([0-9a-f]+-[0-9a-f]+)\s+(\S+)\s+([0-9a-f]+)\s+(\S+)\s+(\d+)\s*(.*)$")
 FIELD_RE = re.compile(r"^(Size|Rss|Pss):\s+(\d+) kB$")
@@ -43,7 +45,7 @@ class LoginApp:
     """Launch Rilfin without signing in, with fresh config/cache dirs."""
 
     def __init__(self, binary: Path, extra_env: dict[str, str]):
-        self.root = Path(tempfile.mkdtemp(prefix="rilfin-login.", dir="/tmp/opencode"))
+        self.root = Path(tempfile.mkdtemp(prefix="rilfin-login.", dir=test_root()))
         env = test_environment()
         env["XDG_CONFIG_HOME"] = str(self.root / "config")
         env["XDG_CACHE_HOME"] = str(self.root / "cache")

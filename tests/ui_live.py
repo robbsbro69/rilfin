@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from rilfinctl import (RilfinControl, RilfinControlError, test_credentials,
-                       test_environment)
+                       test_environment, test_root)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = ROOT / "result/bin/rilfin"
@@ -91,7 +91,7 @@ class RilfinApp:
         if not binary.exists():
             raise SystemExit(f"rilfin binary not found: {binary}")
 
-        self.root = Path(tempfile.mkdtemp(prefix="rilfin-ui.", dir="/tmp/opencode"))
+        self.root = Path(tempfile.mkdtemp(prefix="rilfin-ui.", dir=test_root()))
         env = test_environment()
         env["XDG_CONFIG_HOME"] = str(self.root / "config")
         env["XDG_CACHE_HOME"] = str(self.root / "cache")

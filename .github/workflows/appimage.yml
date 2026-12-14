@@ -1,4 +1,4 @@
-name: AppImage
+name: Release
 
 on:
   push:
@@ -56,9 +56,74 @@ jobs:
           path: dist/*.AppImage
           if-no-files-found: error
 
-      - name: Attach the AppImage to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+  flatpak-bundle:
+    name: Build KDE Flatpak bundle
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          files: dist/*.AppImage
+          bundle: Rilfin.flatpak
+          manifest-path: packaging/flatpak/io.github.robbsbro69.Rilfin.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+          artifact-name: Rilfin-flatpak-bundle
+
+  flatpak-tree:
+    name: Build FlatPark payload tree
+    runs-on: ubuntu-24.04
+    needs: flatpak-bundle
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rilfin-flatpak-bundle
+          path: bundle
+
+      - name: Install tree tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flatpak ostree patchelf binutils xz-utils tar
+
+      - name: Extract the app tree and make the FlatPark payload
+        run: |
+          set -eu
+          mkdir repo
+          ostree init --repo=repo --mode=archive
+          flatpak build-import-bundle repo bundle/Rilfin.flatpak
+          commit="$(ostree --repo=repo rev-parse app/io.github.robbsbro69.Rilfin/x86_64/master)"
+          ostree --repo=repo checkout "$commit" app-tree
+          version="$(sed -n 's/^project(Rilfin VERSION \([0-9][0-9.]*\) LANGUAGES CXX)$/\1/p' CMakeLists.txt)"
+          [ -n "$version" ] || { echo "could not read project version" >&2; exit 1; }
+          mkdir -p dist
+          bash packaging/flatpak/make-flatpark-tree.sh app-tree "$version" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rilfin-flatpak-tree
+          path: dist/*.tar.xz
+          if-no-files-found: error
+
+  release:
+    name: Attach release assets
+    if: startsWith(github.ref, 'refs/tags/')
+    needs:
+      - appimage
+      - flatpak-tree
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
           generate_release_notes: true

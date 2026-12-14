@@ -1,5 +1,7 @@
 #include "imagecache.h"
 
+#include "core/paths.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -7,18 +9,13 @@
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 #include <algorithm>
 
 ImageDiskCache::ImageDiskCache(QObject *parent)
     : QObject(parent)
 {
-    QString cacheHome = qEnvironmentVariable("XDG_CACHE_HOME");
-    if (cacheHome.isEmpty() || !QDir::isAbsolutePath(cacheHome)) {
-        cacheHome = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-    }
-    m_directory = QDir(cacheHome).filePath(QStringLiteral("rilfin/images"));
+    m_directory = QDir(Paths::cacheHome()).filePath(QStringLiteral("rilfin/images"));
     QDir().mkpath(m_directory);
 }
 

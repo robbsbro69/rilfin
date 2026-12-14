@@ -2,6 +2,7 @@
 
 #include "core/apiclient.h"
 #include "core/configstore.h"
+#include "core/paths.h"
 #include "core/playbackcontroller.h"
 
 #include <QDBusAbstractAdaptor>
@@ -17,7 +18,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -31,16 +31,20 @@ QString serviceName()
         return QStringLiteral("org.mpris.MediaPlayer2.rilfin.test.p%1")
             .arg(QCoreApplication::applicationPid());
     }
+    // Flatpak's session bus policy only lets an app own
+    // org.mpris.MediaPlayer2.<FLATPAK_ID>. Using that name inside the sandbox
+    // keeps media keys and desktop media controls working without an extra
+    // --own-name permission. Native installs keep the short name.
+    const QString flatpakId = qEnvironmentVariable("FLATPAK_ID").trimmed();
+    if (!flatpakId.isEmpty()) {
+        return QStringLiteral("org.mpris.MediaPlayer2.") + flatpakId;
+    }
     return QStringLiteral("org.mpris.MediaPlayer2.rilfin");
 }
 
 QString artworkCacheDirectory()
 {
-    QString cacheHome = qEnvironmentVariable("XDG_CACHE_HOME");
-    if (cacheHome.isEmpty() || !QDir::isAbsolutePath(cacheHome)) {
-        cacheHome = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-    }
-    return QDir(cacheHome).filePath(QStringLiteral("rilfin/mpris"));
+    return QDir(Paths::cacheHome()).filePath(QStringLiteral("rilfin/mpris"));
 }
 
 QUrl imageUrl(const QString &serverUrl,

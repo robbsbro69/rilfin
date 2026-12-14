@@ -1,0 +1,64 @@
+name: AppImage
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    name: Build x86_64 AppImage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            python3-pip python3-venv \
+            libmpv-dev libgl1-mesa-dev libegl1-mesa-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libdrm-dev libgbm-dev libvulkan-dev \
+            libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-util1 \
+            libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 \
+            libfontconfig1-dev libfreetype-dev libharfbuzz-dev \
+            libicu-dev libssl-dev libzstd-dev libarchive-tools \
+            file patchelf wget ca-certificates \
+            desktop-file-utils xz-utils squashfs-tools
+
+      - name: Install Qt
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aqt"
+          "$RUNNER_TEMP/aqt/bin/pip" install aqtinstall==3.3.0
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt linux desktop 6.9.3 linux_gcc_64 \
+            -O "$RUNNER_TEMP/Qt" \
+            -m qtwebsockets qtimageformats qtshadertools
+
+      - name: Build AppImage
+        env:
+          SRC_DIR: ${{ github.workspace }}
+          WORK_DIR: ${{ runner.temp }}/appimage
+          OUT_DIR: ${{ github.workspace }}/dist
+          QT_ROOT: ${{ runner.temp }}/Qt/6.9.3/gcc_64
+        run: bash packaging/appimage/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rilfin-AppImage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+      - name: Attach the AppImage to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.AppImage
+          generate_release_notes: true

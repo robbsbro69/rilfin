@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Rilfin VERSION 0.1.0 LANGUAGES CXX)
+project(Rilfin VERSION 0.2.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -41,6 +41,8 @@ add_library(rilfin_core STATIC
     src/core/liveupdates.h
     src/core/mediasegments.cpp
     src/core/mediasegments.h
+    src/core/paths.cpp
+    src/core/paths.h
     src/core/personcontroller.cpp
     src/core/personcontroller.h
     src/core/playbackoptions.cpp

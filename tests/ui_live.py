@@ -93,6 +93,7 @@ class RilfinApp:
 
         self.root = Path(tempfile.mkdtemp(prefix="rilfin-ui.", dir=test_root()))
         env = test_environment()
+        env["RILFIN_TEST_DIR"] = str(self.root)
         env["XDG_CONFIG_HOME"] = str(self.root / "config")
         env["XDG_CACHE_HOME"] = str(self.root / "cache")
         env.pop("DISPLAY", None)

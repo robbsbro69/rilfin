@@ -94,6 +94,27 @@ that feels like a premium streaming app while staying light on memory.
 
 ## Install
 
+### Download the AppImage (any distribution)
+
+Each release publishes a self-contained x86_64 AppImage. Qt, mpvqt, libmpv,
+Inter and the Wayland plugins are bundled, so no distribution packages are
+needed:
+
+```bash
+# pick the latest Rilfin-<version>-x86_64.AppImage from
+# https://github.com/robbsbro69/rilfin/releases/latest
+chmod +x Rilfin-0.2.0-x86_64.AppImage
+./Rilfin-0.2.0-x86_64.AppImage
+```
+
+It needs the host's OpenGL/EGL drivers (and FUSE, or its extract-and-run
+fallback). On NixOS, run AppImages through
+[nixGL](https://github.com/nix-community/nixGL) if the window fails to start:
+
+```bash
+nix run --impure github:nix-community/nixGL -- ./Rilfin-0.2.0-x86_64.AppImage
+```
+
 ### Try it (any distro with Nix)
 
 ```bash

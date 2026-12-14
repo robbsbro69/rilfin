@@ -1,5 +1,6 @@
 #include "configstore.h"
 
+#include "paths.h"
 #include "playbackoptions.h"
 #include "playbackprofiles.h"
 #include "remotesubtitles.h"
@@ -12,7 +13,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QUuid>
 
 namespace {
@@ -22,11 +22,7 @@ constexpr QFileDevice::Permissions configPermissions =
 
 QString configHomePath()
 {
-    QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
-    if (configHome.isEmpty() || !QDir::isAbsolutePath(configHome)) {
-        configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
-    }
-    return configHome;
+    return Paths::configHome();
 }
 
 QString defaultConfigPath()

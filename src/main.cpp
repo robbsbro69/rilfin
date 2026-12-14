@@ -93,6 +93,12 @@ bool softwareGlActive()
 
 void limitEglVendorsToNvidiaWhenActive()
 {
+    // Inside a Flatpak sandbox the GL extension already mounts exactly the
+    // driver that belongs to the host GPU, and the sandbox's view of /sys may
+    // not match it. Leave the vendor list alone there.
+    if (!qEnvironmentVariableIsEmpty("FLATPAK_ID")) {
+        return;
+    }
     if (!qEnvironmentVariableIsEmpty("__EGL_VENDOR_LIBRARY_FILENAMES")
         || softwareGlActive() || !connectedOutputsUseOnlyNvidia()) {
         return;
@@ -159,9 +165,14 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Rilfin"));
     QGuiApplication::setApplicationVersion(QStringLiteral(RILFIN_VERSION));
     // Test instances get a distinct Wayland app id so the harness can find and
-    // move exactly those windows. Normal runs keep the installed desktop name.
+    // move exactly those windows. Normal runs use the installed desktop name,
+    // and inside Flatpak the sandbox app id so the compositor associates the
+    // window with the exported desktop entry.
+    const QString flatpakId = qEnvironmentVariable("FLATPAK_ID").trimmed();
     QGuiApplication::setDesktopFileName(
-        TestControl::enabled() ? QStringLiteral("rilfin-test") : QStringLiteral("rilfin"));
+        TestControl::enabled()
+            ? QStringLiteral("rilfin-test")
+            : (!flatpakId.isEmpty() ? flatpakId : QStringLiteral("rilfin")));
     QGuiApplication::setOrganizationName(QStringLiteral("Rilfin"));
 
     loadApplicationFont();

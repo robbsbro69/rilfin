@@ -3,6 +3,7 @@
 #include "backend.h"
 #include "core/authmanager.h"
 #include "core/mediasegments.h"
+#include "core/paths.h"
 #include "core/playbackcontroller.h"
 #include "images/imageprovider.h"
 
@@ -29,7 +30,6 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScreen>
-#include <QStandardPaths>
 #include <QStringList>
 #include <QTimer>
 
@@ -45,14 +45,7 @@ namespace {
 
 QString resolveSocketPath()
 {
-    QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    if (runtime.isEmpty() || !QDir::isAbsolutePath(runtime)) {
-        runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    }
-    if (runtime.isEmpty()) {
-        runtime = QDir::tempPath();
-    }
-    return QDir(runtime).filePath(
+    return QDir(Paths::runtimeDir()).filePath(
         QStringLiteral("rilfin-test-%1.sock").arg(QCoreApplication::applicationPid()));
 }
 
@@ -247,6 +240,7 @@ void TestControl::start()
     });
 
     const QString path = socketPath();
+    QDir().mkpath(Paths::runtimeDir());
     QLocalServer::removeServer(path);
     m_server = new QLocalServer(this);
     if (!m_server->listen(path)) {

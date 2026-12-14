@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Rilfin
+Comment=Native Jellyfin desktop client
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/rilfin
+Icon=rilfin
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=rilfin

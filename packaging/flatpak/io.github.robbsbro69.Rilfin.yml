@@ -1,0 +1,133 @@
+app-id: io.github.robbsbro69.Rilfin
+runtime: org.kde.Platform
+runtime-version: "6.11"
+sdk: org.kde.Sdk
+command: rilfin
+rename-desktop-file: rilfin.desktop
+rename-icon: rilfin
+copy-icon: true
+separate-locales: false
+build-options:
+  no-debuginfo: true
+  strip: true
+finish-args:
+  # Jellyfin over HTTP(S), including a server on localhost, and its artwork.
+  - --share=network
+  # Wayland first; the KDE runtime also has the X11 platform plugin.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Audio through the host sound server.
+  - --socket=pulseaudio
+  # Qt Quick's OpenGL surface and libmpv hardware decoding.
+  - --device=dri
+  # A session-wide platform choice must not pin the app to one backend.
+  - --env=QT_QPA_PLATFORM=wayland;xcb
+  # mpvqt renders through the libmpv OpenGL render API.
+  - --env=QSG_RHI_BACKEND=opengl
+  # Inter is installed by the rilfin module below.
+  - --env=RILFIN_FONT_DIR=/app/share/fonts/inter
+cleanup:
+  - "*.a"
+  - "*.la"
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+  - /share/bash-completion
+  - /share/fish
+  - /share/zsh
+  - /mkspecs
+modules:
+  - name: mpv
+    buildsystem: meson
+    builddir: true
+    config-opts:
+      - -Dlibmpv=true
+      # No Lua, no encoders, no local ALSA output: this app only decodes
+      # Jellyfin streams through libmpv and plays through PipeWire/PulseAudio.
+      - -Dlua=disabled
+      - -Ddebug=false
+      - -Dbuild-date=false
+      - -Dalsa=disabled
+      - -Dmanpage-build=disabled
+    cleanup:
+      - /bin
+      - /share/doc
+      - /share/mpv
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.41.0.tar.gz
+        sha256: ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209
+    modules:
+      - name: libplacebo
+        buildsystem: meson
+        builddir: true
+        config-opts:
+          - -Ddemos=false
+        sources:
+          # The release archive omits the glad submodule, so this is pinned by
+          # tag and commit and built with submodules.
+          - type: git
+            url: https://github.com/haasn/libplacebo.git
+            tag: v7.387.0
+            commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+      - name: libXpresent
+        buildsystem: autotools
+        sources:
+          - type: archive
+            url: https://xorg.freedesktop.org/archive/individual/lib/libXpresent-1.0.2.tar.xz
+            sha256: 4e5b21b4812206a4b223013606ae31170502c1043038777a1ef8f70c09d37602
+
+      - name: libass
+        config-opts:
+          - --disable-static
+        sources:
+          - type: archive
+            url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.gz
+            sha256: caab4b993dd7be6187c55623b789ed75dddefea6e65938af134637c732fe094a
+
+      - name: uchardet
+        buildsystem: cmake-ninja
+        config-opts:
+          - -DCMAKE_BUILD_TYPE=Release
+          - -DBUILD_STATIC=0
+          - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        cleanup:
+          - /bin
+        sources:
+          - type: archive
+            url: https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+            sha256: e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+
+  - name: mpvqt
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+    sources:
+      - type: archive
+        url: https://download.kde.org/stable/mpvqt/mpvqt-1.1.1.tar.xz
+        sha256: bdd1ea69338cf3017f628a886218b8c185ca24e8257f03207a3cf1bbb51e3d32
+
+  - name: rilfin
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+    post-install:
+      - install -Dm644 ../InterVariable.ttf /app/share/fonts/inter/InterVariable.ttf
+      - install -Dm644 ../InterVariable-Italic.ttf /app/share/fonts/inter/InterVariable-Italic.ttf
+      - install -Dm644 ../LICENSE.txt /app/share/licenses/rilfin/INTER-LICENSE
+      - install -Dm644 ../LICENSE /app/share/licenses/rilfin/LICENSE
+      # The exported desktop file is renamed to the app id; match the Wayland
+      # app id the app sets from FLATPAK_ID for X11 window grouping too.
+      - sed -i 's|^StartupWMClass=.*|StartupWMClass=io.github.robbsbro69.Rilfin|' /app/share/applications/rilfin.desktop
+    sources:
+      - type: dir
+        path: ../..
+      - type: archive
+        url: https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+        sha256: 9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e

@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -851,7 +852,7 @@ void PlaybackController::startItem(const QString &itemId, qint64 startTicks, boo
         reportStopped();
         m_stopping = true;
         if (m_video) {
-            m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+            m_video->commandBlocking(QStringList{ QStringLiteral("stop") });
         }
         m_stopping = false;
     }
@@ -883,7 +884,7 @@ void PlaybackController::playExternal(const QString &url,
         reportStopped();
         m_stopping = true;
         if (m_video) {
-            m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+            m_video->commandBlocking(QStringList{ QStringLiteral("stop") });
         }
         m_stopping = false;
     }
@@ -933,7 +934,7 @@ void PlaybackController::stop()
 
     m_stopping = true;
     if (m_video) {
-        m_video->commandBlocking(QVariantList{ QStringLiteral("stop") });
+        m_video->commandBlocking(QStringList{ QStringLiteral("stop") });
     }
     m_stopping = false;
 

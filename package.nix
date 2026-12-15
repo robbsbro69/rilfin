@@ -12,7 +12,7 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "rilfin";
-  version = "0.3.0";
+  version = "0.3.1";
 
   src = lib.cleanSourceWith {
     src = ./.;

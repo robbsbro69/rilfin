@@ -2,6 +2,7 @@
 
 #include <MpvController>
 
+#include <QStringList>
 #include <QUrl>
 
 MpvItem::MpvItem(QQuickItem *parent)
@@ -148,7 +149,7 @@ QVariantList MpvItem::bufferedRanges() const
 
 void MpvItem::load(const QString &url)
 {
-    commandBlocking(QVariantList{ QStringLiteral("loadfile"), url });
+    commandBlocking(QStringList{ QStringLiteral("loadfile"), url });
 }
 
 void MpvItem::addSubtitle(const QString &url,
@@ -156,7 +157,7 @@ void MpvItem::addSubtitle(const QString &url,
                           const QString &language,
                           bool select)
 {
-    commandBlocking(QVariantList{ QStringLiteral("sub-add"), url,
+    commandBlocking(QStringList{ QStringLiteral("sub-add"), url,
                                   select ? QStringLiteral("select")
                                          : QStringLiteral("auto"),
                                   title, language });

@@ -7,6 +7,8 @@ No web engine, no Electron — just Qt Quick and mpv.
 
 ![Rilfin — Home](docs/screenshots/home.png)
 
+[![Get it on FlatPark](https://flatpark.org/badges/get-it-on-flatpark.svg)](https://flatpark.org/apps/io.github.robbsbro69.Rilfin)
+
 </div>
 
 ---
@@ -94,6 +96,20 @@ that feels like a premium streaming app while staying light on memory.
 
 ## Install
 
+### Flatpak (recommended)
+
+Rilfin is on [FlatPark](https://flatpark.org/apps/io.github.robbsbro69.Rilfin/).
+It runs on the shared `org.kde.Platform` 6.11 runtime in a sandbox with only
+network, display, audio and GPU access, and updates with `flatpak update`:
+
+```bash
+flatpak remote-add --if-not-exists --user flatpark https://dl.flatpark.org/flatpak.flatpakrepo
+flatpak install --user flatpark io.github.robbsbro69.Rilfin
+```
+
+Drop `--user` from both commands for a system-wide install. The runtime is
+downloaded on first install.
+
 ### Download the AppImage (any distribution)
 
 Each release publishes a self-contained x86_64 AppImage. Qt, mpvqt, libmpv,
@@ -103,8 +119,8 @@ needed:
 ```bash
 # pick the latest Rilfin-<version>-x86_64.AppImage from
 # https://github.com/robbsbro69/rilfin/releases/latest
-chmod +x Rilfin-0.2.0-x86_64.AppImage
-./Rilfin-0.2.0-x86_64.AppImage
+chmod +x Rilfin-0.3.0-x86_64.AppImage
+./Rilfin-0.3.0-x86_64.AppImage
 ```
 
 It needs the host's OpenGL/EGL drivers (and FUSE, or its extract-and-run
@@ -112,7 +128,7 @@ fallback). On NixOS, run AppImages through
 [nixGL](https://github.com/nix-community/nixGL) if the window fails to start:
 
 ```bash
-nix run --impure github:nix-community/nixGL -- ./Rilfin-0.2.0-x86_64.AppImage
+nix run --impure github:nix-community/nixGL -- ./Rilfin-0.3.0-x86_64.AppImage
 ```
 
 ### Try it (any distro with Nix)

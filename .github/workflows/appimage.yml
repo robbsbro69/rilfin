@@ -127,3 +127,15 @@ jobs:
           files: dist/*
           fail_on_unmatched_files: true
           generate_release_notes: true
+
+  flatpak-publish:
+    name: Notify FlatPark
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: release
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: flatpark/publish-action@v1
+        with:
+          app-id: io.github.robbsbro69.Rilfin
+          tag: ${{ github.ref_name }}

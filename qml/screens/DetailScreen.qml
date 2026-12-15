@@ -468,6 +468,7 @@ FocusScope {
             id: wheelScroller
 
             target: flick
+            animate: false
             stepPixels: (Theme.posterHeight + Theme.space6) * Theme.wheelScrollRowsGrid
         }
 

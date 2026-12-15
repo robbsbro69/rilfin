@@ -46,8 +46,7 @@ Item {
         if (pixelPrecise) {
             scrollAnimation.stop()
             running = false
-            const next = clampY(target.contentY
-                                - pixel * Theme.wheelScrollSpeedMultiplier)
+            const next = clampY(target.contentY - pixel)
             target.contentY = next
             targetY = next
             event.accepted = true
@@ -67,11 +66,9 @@ Item {
         if (!target || pixels === 0) {
             return
         }
-        // Retarget from the pending destination so rapid wheel events queue up
-        // instead of discarding motion that the previous animation has not
-        // finished yet.
-        const base = running ? targetY : target.contentY
-        const desired = clampY(base + pixels)
+        // Retarget from the current position, matching the original scroll
+        // speed when wheel events arrive faster than the animation settles.
+        const desired = clampY(target.contentY + pixels)
         targetY = desired
         if (!animate || Theme.wheelScrollDuration <= 0) {
             scrollAnimation.stop()

@@ -83,6 +83,7 @@ FocusScope {
             id: wheelScroller
 
             target: flick
+            animate: false
             stepPixels: Theme.space7 * 2
         }
 

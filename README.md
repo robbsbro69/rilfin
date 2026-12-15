@@ -100,15 +100,21 @@ that feels like a premium streaming app while staying light on memory.
 
 Rilfin is on [FlatPark](https://flatpark.org/apps/io.github.robbsbro69.Rilfin/).
 It runs on the shared `org.kde.Platform` 6.11 runtime in a sandbox with only
-network, display, audio and GPU access, and updates with `flatpak update`:
+network, display, audio and GPU access, and updates with `flatpak update`.
 
 ```bash
-flatpak remote-add --if-not-exists --user flatpark https://dl.flatpark.org/flatpak.flatpakrepo
+flatpak install --user https://dl.flatpark.org/io.github.robbsbro69.Rilfin.flatpakref
+```
+
+That adds the FlatPark remote and installs Rilfin. If you already use
+FlatPark:
+
+```bash
 flatpak install --user flatpark io.github.robbsbro69.Rilfin
 ```
 
-Drop `--user` from both commands for a system-wide install. The runtime is
-downloaded on first install.
+Drop `--user` for a system-wide install. The runtime is downloaded on first
+install.
 
 ### Download the AppImage (any distribution)
 

@@ -346,6 +346,12 @@ Rilfin is a small independent project. If it's useful to you:
 - [Star it on GitHub](https://github.com/robbsbro69/rilfin)
 - Share it with other Jellyfin users: https://flatpark.org/apps/io.github.robbsbro69.Rilfin/
 
+### Support Rilfin
+
+Rilfin is free software and stays free. If you'd like to say thanks:
+
+- [Buy me a momo](https://buymemomo.com/robbsbro69)
+
 ## License
 
 Rilfin is free software: you can redistribute it and/or modify it under the

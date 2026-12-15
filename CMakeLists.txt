@@ -238,6 +238,7 @@ qt_add_qml_module(rilfin
         qml/components/RilfinTextField.qml
         qml/components/ResumeDialog.qml
         qml/components/Skeleton.qml
+        qml/components/WheelScroller.qml
         qml/screens/DetailScreen.qml
         qml/screens/FavoritesScreen.qml
         qml/screens/HomeScreen.qml

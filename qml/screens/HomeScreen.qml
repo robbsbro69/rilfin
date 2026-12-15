@@ -8,6 +8,7 @@ Item {
 
     property var home: app.home
     property bool suspended: false
+    property bool scrolling: false
     property int focusRow: -1
     property int focusIndex: 0
     property int heroIndex: 0
@@ -77,32 +78,9 @@ Item {
         }
     }
 
-    function scrollByPixels(pixels) {
-        const maxY = Math.max(0, flick.contentHeight - flick.height)
-        const target = Math.max(0, Math.min(maxY, flick.contentY + pixels))
-        wheelAnimation.stop()
-        wheelAnimation.from = flick.contentY
-        wheelAnimation.to = target
-        wheelAnimation.start()
-    }
-
-    function handleWheel(event) {
-        const pixelDelta = event.pixelDelta ? event.pixelDelta.y : 0
-        if (pixelDelta !== 0) {
-            wheelAnimation.stop()
-            const maxY = Math.max(0, flick.contentHeight - flick.height)
-            flick.contentY = Math.max(0, Math.min(maxY, flick.contentY - pixelDelta))
-            event.accepted = true
-            return
-        }
-        const angleDelta = event.angleDelta ? event.angleDelta.y : 0
-        if (angleDelta !== 0) {
-            const notches = angleDelta / 120.0
-            const rowStep = Theme.posterHeight + Theme.space6 + Theme.space4 + Theme.space5
-            scrollByPixels(-notches * rowStep * Theme.wheelScrollRowsHome
-                           * Theme.wheelScrollSpeedMultiplier)
-            event.accepted = true
-        }
+    function noteScrollActivity() {
+        scrolling = true
+        scrollIdleTimer.restart()
     }
 
     function updateActiveRows() {
@@ -145,6 +123,7 @@ Item {
     }
 
     function ensureVisible() {
+        wheelScroller.stop()
         if (focusRow === -1) {
             flick.contentY = 0
             return
@@ -160,7 +139,6 @@ Item {
         const bottom = top + row.height
         const margin = Theme.space4
 
-        wheelAnimation.stop()
         if (top < flick.contentY + margin) {
             flick.contentY = Math.max(0, top - margin)
         } else if (bottom > flick.contentY + flick.height - margin) {
@@ -225,24 +203,27 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
-        onContentYChanged: homeScreen.scheduleActiveRows()
+        onContentYChanged: {
+            homeScreen.noteScrollActivity()
+            homeScreen.scheduleActiveRows()
+        }
         onHeightChanged: homeScreen.scheduleActiveRows()
         onContentHeightChanged: homeScreen.scheduleActiveRows()
-        onMovementStarted: wheelAnimation.stop()
+        onMovementStarted: wheelScroller.stop()
         onMovementEnded: homeScreen.scheduleActiveRows()
 
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             blocking: true
-            onWheel: (event) => homeScreen.handleWheel(event)
+            onWheel: (event) => wheelScroller.handleWheel(event)
         }
 
-        NumberAnimation {
-            id: wheelAnimation
+        WheelScroller {
+            id: wheelScroller
+
             target: flick
-            property: "contentY"
-            duration: Theme.wheelScrollDuration
-            easing.type: Theme.easeOut
+            stepPixels: (Theme.posterHeight + Theme.space6 + Theme.space4 + Theme.space5)
+                * Theme.wheelScrollRowsHome
         }
 
         Column {
@@ -303,6 +284,7 @@ Item {
                         loading: sourceModel ? sourceModel.loading : false
                         kind: "thumb"
                         suspended: homeScreen.suspended
+                        paused: homeScreen.scrolling
                         hasFocus: homeScreen.contentActive
                             && homeScreen.focusRow === homeScreen.focusableRows.indexOf(continueRow)
                         focusedIndex: hasFocus ? homeScreen.focusIndex : 0
@@ -320,6 +302,7 @@ Item {
                         loading: sourceModel ? sourceModel.loading : false
                         kind: "thumb"
                         suspended: homeScreen.suspended
+                        paused: homeScreen.scrolling
                         hasFocus: homeScreen.contentActive
                             && homeScreen.focusRow === homeScreen.focusableRows.indexOf(nextUpRow)
                         focusedIndex: hasFocus ? homeScreen.focusIndex : 0
@@ -337,6 +320,7 @@ Item {
                         loading: sourceModel ? sourceModel.loading : false
                         kind: "poster"
                         suspended: homeScreen.suspended
+                        paused: homeScreen.scrolling
                         hasFocus: homeScreen.contentActive
                             && homeScreen.focusRow === homeScreen.focusableRows.indexOf(favoritesRow)
                         focusedIndex: hasFocus ? homeScreen.focusIndex : 0
@@ -379,6 +363,7 @@ Item {
                                 kind: "poster"
                                 libraryId: latestWrapper.libraryId
                                 suspended: homeScreen.suspended
+                                paused: homeScreen.scrolling
                                 hasFocus: homeScreen.contentActive
                                     && homeScreen.focusRow === homeScreen.focusableRows.indexOf(mediaRow)
                                 focusedIndex: hasFocus ? homeScreen.focusIndex : 0
@@ -441,6 +426,8 @@ Item {
         interval: 8000
         repeat: true
         running: homeScreen.visible && !homeScreen.suspended
+            && !homeScreen.scrolling
+            && flick.contentY < homeScreen.heroHeight
             && Theme.homeHeroAutoRotate
             && homeScreen.home.heroItems.length > 1
             && !heroBanner.hovered
@@ -457,6 +444,13 @@ Item {
         interval: Theme.scrollThrottleInterval
         repeat: false
         onTriggered: homeScreen.updateActiveRows()
+    }
+
+    Timer {
+        id: scrollIdleTimer
+        interval: Theme.wheelScrollActivityTimeout
+        repeat: false
+        onTriggered: homeScreen.scrolling = false
     }
 
     FocusScope {

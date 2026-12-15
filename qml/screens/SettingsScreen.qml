@@ -76,16 +76,14 @@ FocusScope {
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             blocking: true
-            onWheel: (event) => {
-                const pixel = event.pixelDelta ? event.pixelDelta.y : 0
-                const notches = pixel !== 0 ? 0 : (event.angleDelta ? event.angleDelta.y / 120.0 : 0)
-                const delta = pixel !== 0
-                    ? -pixel
-                    : -notches * (Theme.space7 * 2) * Theme.wheelScrollSpeedMultiplier
-                const maxY = Math.max(0, flick.contentHeight - flick.height)
-                flick.contentY = Math.max(0, Math.min(maxY, flick.contentY + delta))
-                event.accepted = true
-            }
+            onWheel: (event) => wheelScroller.handleWheel(event)
+        }
+
+        WheelScroller {
+            id: wheelScroller
+
+            target: flick
+            stepPixels: Theme.space7 * 2
         }
 
         Column {

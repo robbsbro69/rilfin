@@ -9,6 +9,7 @@ FocusScope {
 
     property var controller: app.detail
     property bool suspended: false
+    property bool scrolling: false
     property int focusSection: 0
     property int actionIndex: 0
     property int castIndex: 0
@@ -224,11 +225,14 @@ FocusScope {
         const viewTop = flick.contentY
         const viewBottom = viewTop + flick.height
         const maxY = Math.max(0, flick.contentHeight - flick.height)
-        if (top < viewTop + margin) {
-            flick.contentY = Math.max(0, Math.min(maxY, top - margin))
-        } else if (bottom > viewBottom - margin) {
-            flick.contentY = Math.max(0,
-                                     Math.min(maxY, bottom - flick.height + margin))
+        if (top < viewTop + margin || bottom > viewBottom - margin) {
+            wheelScroller.stop()
+            if (top < viewTop + margin) {
+                flick.contentY = Math.max(0, Math.min(maxY, top - margin))
+            } else {
+                flick.contentY = Math.max(0,
+                                         Math.min(maxY, bottom - flick.height + margin))
+            }
         }
     }
 
@@ -377,6 +381,7 @@ FocusScope {
         similarIndex = 0
         overviewExpanded = false
         fileInfoOpen = false
+        wheelScroller.stop()
         flick.contentY = 0
         if (visible) {
             forceActiveFocus()
@@ -447,20 +452,23 @@ FocusScope {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
+        onContentYChanged: {
+            root.scrolling = true
+            scrollIdleTimer.restart()
+        }
+        onMovementStarted: wheelScroller.stop()
+
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             blocking: true
-            onWheel: (event) => {
-                const pixel = event.pixelDelta ? event.pixelDelta.y : 0
-                const notches = pixel !== 0 ? 0 : (event.angleDelta ? event.angleDelta.y / 120.0 : 0)
-                const delta = pixel !== 0
-                    ? -pixel
-                    : -notches * (Theme.posterHeight + Theme.space6) * Theme.wheelScrollRowsGrid
-                        * Theme.wheelScrollSpeedMultiplier
-                const maxY = Math.max(0, flick.contentHeight - flick.height)
-                flick.contentY = Math.max(0, Math.min(maxY, flick.contentY + delta))
-                event.accepted = true
-            }
+            onWheel: (event) => wheelScroller.handleWheel(event)
+        }
+
+        WheelScroller {
+            id: wheelScroller
+
+            target: flick
+            stepPixels: (Theme.posterHeight + Theme.space6) * Theme.wheelScrollRowsGrid
         }
 
         Column {
@@ -1405,6 +1413,7 @@ FocusScope {
                                     watched: episodeWrapper.played
                                     focused: root.focusSection === 3
                                         && root.episodeIndex === episodeWrapper.index
+                                    paused: root.scrolling
 
                                     onClicked: {
                                         root.episodeIndex = episodeWrapper.index
@@ -2077,6 +2086,13 @@ FocusScope {
                 control.clicked()
             }
         }
+    }
+
+    Timer {
+        id: scrollIdleTimer
+        interval: Theme.wheelScrollActivityTimeout
+        repeat: false
+        onTriggered: root.scrolling = false
     }
 
     component SectionHeader: Text {

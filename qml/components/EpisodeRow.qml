@@ -12,6 +12,7 @@ Item {
     property bool showProgress: false
     property bool watched: false
     property bool focused: false
+    property bool paused: false
 
     signal clicked()
 
@@ -66,6 +67,7 @@ Item {
                 Skeleton {
                     anchors.fill: parent
                     cornerRadius: thumbFrame.radius
+                    animated: !root.paused
                     visible: root.imageSource !== ""
                         && image.status !== Image.Ready
                         && image.status !== Image.Error

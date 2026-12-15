@@ -72,7 +72,7 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 - `src/models/mediaitemmodel.*`, `src/models/latestrowsmodel.*` — poster grids
   and Home rows.
 - `src/images/imageprovider.*` — async `image://jellyfin/...` provider with a
-  4 MiB in-memory decoded-image `QCache`, a small worker pool and Authorization
+  12 MiB in-memory decoded-image `QCache`, a worker thread and Authorization
   headers. Trickplay tiles use a separate 24 MB in-memory cache cleared when
   playback stops. Test-control `state` exposes cache cost/count/limits.
 - `src/images/imagecache.*` — disk LRU cache at `$XDG_CACHE_HOME/rilfin/images`
@@ -129,7 +129,8 @@ maintainer handoff: architecture, test workflow, known issues and roadmap.
 When `RILFIN_TEST_CONTROL=1`, Rilfin listens on
 `$XDG_RUNTIME_DIR/rilfin-test-<pid>.sock` and answers one-line commands:
 `key`, `text`, `click`, `hover`, `pointer <action> <item> <x> <y>`,
-`screenshot`, `state`, `resize`, `wheel`, `frameStats`, `render`,
+`screenshot`, `state`, `resize`, `wheel`, `wheelRaw <angleX> <angleY> <pixelX>
+<pixelY> [count] [phase]`, `frameStats`, `render`,
 `framePump`, `frameStatsReset`, `memoryTrim`, `accessibility <objectName>`,
 `play <itemId>`, `queue <id>,<id>`, `source <index>`, `seek <seconds>`,
 `segments <json>`, `rect <objectName>` and `logout`. `state` returns screen/focus,

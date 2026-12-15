@@ -326,6 +326,41 @@ void TestControl::handleCommand(QLocalSocket *socket, const QString &line)
             { QStringLiteral("ok"), false },
             { QStringLiteral("error"), QStringLiteral("wheel needs dx and dy") },
         };
+    } else if (command == QStringLiteral("wheelRaw")) {
+        const QStringList parts = argument.split(QRegularExpression(QStringLiteral("\\s+")),
+                                                 Qt::SkipEmptyParts);
+        bool angleXOk = false;
+        bool angleYOk = false;
+        bool pixelXOk = false;
+        bool pixelYOk = false;
+        const int angleX = parts.value(0).toInt(&angleXOk);
+        const int angleY = parts.value(1).toInt(&angleYOk);
+        const int pixelX = parts.value(2).toInt(&pixelXOk);
+        const int pixelY = parts.value(3).toInt(&pixelYOk);
+        const int count = parts.size() >= 5 ? qMax(1, parts.value(4).toInt()) : 1;
+        const QString phaseName = parts.value(5).trimmed().toLower();
+        int phase = 0;
+        bool phaseOk = true;
+        if (phaseName == QStringLiteral("begin")) {
+            phase = static_cast<int>(Qt::ScrollBegin);
+        } else if (phaseName == QStringLiteral("update")) {
+            phase = static_cast<int>(Qt::ScrollUpdate);
+        } else if (phaseName == QStringLiteral("end")) {
+            phase = static_cast<int>(Qt::ScrollEnd);
+        } else if (phaseName == QStringLiteral("momentum")) {
+            phase = static_cast<int>(Qt::ScrollMomentum);
+        } else if (!phaseName.isEmpty() && phaseName != QStringLiteral("none")) {
+            bool phaseNumberOk = false;
+            phase = phaseName.toInt(&phaseNumberOk);
+            phaseOk = phaseNumberOk;
+        }
+        reply = angleXOk && angleYOk && pixelXOk && pixelYOk && phaseOk
+            ? wheelRawCommand(angleX, angleY, pixelX, pixelY, count, phase)
+            : QJsonObject{
+                  { QStringLiteral("ok"), false },
+                  { QStringLiteral("error"),
+                    QStringLiteral("wheelRaw needs angleX angleY pixelX pixelY [count] [phase]") },
+              };
     } else if (command == QStringLiteral("frameStats")) {
         bool secondsOk = false;
         const int seconds = argument.isEmpty() ? 5 : argument.toInt(&secondsOk);
@@ -759,6 +794,13 @@ QJsonObject TestControl::resizeCommand(int width, int height)
 
 QJsonObject TestControl::wheelCommand(int dx, int dy, int count)
 {
+    return wheelRawCommand(dx * 120, dy * 120, 0, 0, count,
+                           static_cast<int>(Qt::NoScrollPhase));
+}
+
+QJsonObject TestControl::wheelRawCommand(int angleX, int angleY, int pixelX, int pixelY,
+                                         int count, int phase)
+{
     QQuickWindow *win = window();
     if (!win) {
         return { { QStringLiteral("ok"), false },
@@ -772,15 +814,19 @@ QJsonObject TestControl::wheelCommand(int dx, int dy, int count)
                      Qt::NoButton, Qt::NoModifier);
     QCoreApplication::sendEvent(win, &move);
     for (int i = 0; i < qMax(1, count); ++i) {
-        QWheelEvent event(scenePoint, globalPoint, QPoint(), QPoint(dx * 120, dy * 120),
-                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QWheelEvent event(scenePoint, globalPoint, QPoint(pixelX, pixelY),
+                          QPoint(angleX, angleY), Qt::NoButton, Qt::NoModifier,
+                          static_cast<Qt::ScrollPhase>(phase), false);
         QCoreApplication::sendEvent(win, &event);
     }
     QJsonObject reply;
     reply.insert(QStringLiteral("ok"), true);
-    reply.insert(QStringLiteral("dx"), dx);
-    reply.insert(QStringLiteral("dy"), dy);
+    reply.insert(QStringLiteral("angleX"), angleX);
+    reply.insert(QStringLiteral("angleY"), angleY);
+    reply.insert(QStringLiteral("pixelX"), pixelX);
+    reply.insert(QStringLiteral("pixelY"), pixelY);
     reply.insert(QStringLiteral("count"), qMax(1, count));
+    reply.insert(QStringLiteral("phase"), phase);
     return reply;
 }
 

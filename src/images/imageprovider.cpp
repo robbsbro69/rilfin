@@ -23,7 +23,7 @@ int primaryCacheBudgetKb()
     bool ok = false;
     const int value = qEnvironmentVariableIntValue("RILFIN_IMAGE_CACHE_KB", &ok);
     if (!ok) {
-        return 4 * 1024;
+        return 12 * 1024;
     }
     return qBound(0, value, 64 * 1024);
 }

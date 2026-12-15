@@ -12,6 +12,7 @@ Item {
     property real progress: 0
     property bool showProgress: false
     property bool focused: false
+    property bool paused: false
     property string placeholderIcon: "film"
 
     signal clicked()
@@ -109,6 +110,7 @@ Item {
                 Skeleton {
                     anchors.fill: parent
                     cornerRadius: frameRect.radius
+                    animated: !root.paused
                     visible: root.imageSource !== ""
                         && image.status !== Image.Ready
                         && image.status !== Image.Error

@@ -10,6 +10,7 @@ Item {
     property bool hasFocus: false
     property bool loading: false
     property bool loadingMore: false
+    property bool scrolling: false
     property string emptyMessage: ""
     property string emptyHint: qsTr("Try another filter, or check that this library has media.")
     property string errorMessage: ""
@@ -42,37 +43,14 @@ Item {
 
     function ensureVisible(index) {
         if (index >= 0) {
-            wheelAnimation.stop()
+            wheelScroller.stop()
             grid.positionViewAtIndex(index, GridView.Contain)
         }
     }
 
-    function scrollByPixels(pixels) {
-        const maxY = Math.max(0, grid.contentHeight - grid.height)
-        const target = Math.max(0, Math.min(maxY, grid.contentY + pixels))
-        wheelAnimation.stop()
-        wheelAnimation.from = grid.contentY
-        wheelAnimation.to = target
-        wheelAnimation.start()
-    }
-
-    function handleWheel(event) {
-        const pixelDelta = event.pixelDelta ? event.pixelDelta.y : 0
-        if (pixelDelta !== 0) {
-            wheelAnimation.stop()
-            const maxY = Math.max(0, grid.contentHeight - grid.height)
-            grid.contentY = Math.max(0, Math.min(maxY, grid.contentY - pixelDelta))
-            event.accepted = true
-            return
-        }
-        const angleDelta = event.angleDelta ? event.angleDelta.y : 0
-        if (angleDelta !== 0) {
-            const notches = angleDelta / 120.0
-            const step = grid.cellHeight * Theme.wheelScrollRowsGrid
-                * Theme.wheelScrollSpeedMultiplier
-            scrollByPixels(-notches * step)
-            event.accepted = true
-        }
+    function noteScrollActivity() {
+        scrolling = true
+        scrollIdleTimer.restart()
     }
 
     function focusIndex(index) {
@@ -94,27 +72,20 @@ Item {
         model: root.sourceModel
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        cacheBuffer: root.cellHeight * 5
+        cacheBuffer: root.cellHeight
         currentIndex: root.focusedIndex
         focus: false
 
-        onMovementStarted: wheelAnimation.stop()
+        onMovementStarted: wheelScroller.stop()
 
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             blocking: true
-            onWheel: (event) => root.handleWheel(event)
-        }
-
-        NumberAnimation {
-            id: wheelAnimation
-            target: grid
-            property: "contentY"
-            duration: Theme.wheelScrollDuration
-            easing.type: Theme.easeOut
+            onWheel: (event) => wheelScroller.handleWheel(event)
         }
 
         onContentYChanged: {
+            root.noteScrollActivity()
             if (contentHeight > height && contentY + height >= contentHeight - cellHeight * 2) {
                 root.nearEnd()
             }
@@ -141,6 +112,7 @@ Item {
                 progress: model.progress
                 showProgress: model.showProgress
                 focused: root.hasFocus && index === root.focusedIndex
+                paused: root.scrolling
                 placeholderIcon: root.placeholderIcon
 
                 onClicked: {
@@ -235,5 +207,19 @@ Item {
         color: Theme.textTertiary
         font.family: Theme.fontFamily
         font.pixelSize: Theme.captionSize
+    }
+
+    WheelScroller {
+        id: wheelScroller
+
+        target: grid
+        stepPixels: grid.cellHeight * Theme.wheelScrollRowsGrid
+    }
+
+    Timer {
+        id: scrollIdleTimer
+        interval: Theme.wheelScrollActivityTimeout
+        repeat: false
+        onTriggered: root.scrolling = false
     }
 }

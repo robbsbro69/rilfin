@@ -57,7 +57,9 @@ class LoginApp:
         self.proc = subprocess.Popen(
             [str(binary)], env=env, stdout=self.log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=True)
-        self.ctl = RilfinControl(self.proc.pid)
+        self.ctl = RilfinControl(
+            self.proc.pid,
+            socket_override=self.root / "run" / f"rilfin-test-{self.proc.pid}.sock")
         try:
             self.ctl.wait_until_ready(30)
             if not place_on_test_workspace(self.proc.pid):

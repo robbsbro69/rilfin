@@ -193,6 +193,7 @@ QtObject {
     readonly property real wheelScrollRowsHome: 1.25
     readonly property real wheelScrollRowsGrid: 0.5
     readonly property int wheelScrollDuration: reduceMotion ? 0 : 120
+    readonly property int wheelScrollActivityTimeout: 180
     readonly property int scrollThrottleInterval: 16
     readonly property int playerUpNextWidth: Math.round(360 * uiScale)
     readonly property int playerUpNextImageHeight: Math.round(202 * uiScale)

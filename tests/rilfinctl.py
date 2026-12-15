@@ -79,13 +79,14 @@ def test_environment() -> dict[str, str]:
 
 
 class RilfinControl:
-    def __init__(self, pid: int | None = None, timeout: float = 10.0):
+    def __init__(self, pid: int | None = None, timeout: float = 10.0,
+                 socket_override: Path | None = None):
         if pid is None:
             pid = int(os.environ.get("RILFIN_PID", "0"))
         if pid <= 0:
             raise RilfinControlError("RILFIN_PID or an explicit pid is required")
         self.pid = pid
-        self.path = socket_path(pid)
+        self.path = Path(socket_override) if socket_override is not None else socket_path(pid)
         self.timeout = timeout
 
     def wait_until_ready(self, timeout: float = 30.0) -> None:

@@ -14,6 +14,7 @@ Item {
     property bool active: false
     property bool manageVisibility: true
     property bool suspended: false
+    property bool paused: false
 
     readonly property int itemCount: sourceModel && sourceModel.count !== undefined
         ? sourceModel.count
@@ -117,6 +118,7 @@ Item {
                     progress: model.progress
                     showProgress: model.showProgress
                     focused: row.hasFocus && index === row.focusedIndex
+                    paused: row.paused
 
                     onClicked: {
                         row.focusedIndex = index
@@ -149,7 +151,7 @@ Item {
                         Skeleton {
                             width: row.tileWidth
                             height: row.tileHeight
-                            animated: row.active
+                            animated: row.active && !row.paused
                         }
 
                         Skeleton {
@@ -158,7 +160,7 @@ Item {
                             width: row.tileWidth * 0.72
                             height: Theme.space3
                             cornerRadius: Theme.radiusSmall
-                            animated: row.active
+                            animated: row.active && !row.paused
                         }
 
                         Skeleton {
@@ -167,7 +169,7 @@ Item {
                             width: row.tileWidth * 0.42
                             height: Theme.space2
                             cornerRadius: Theme.radiusSmall
-                            animated: row.active
+                            animated: row.active && !row.paused
                         }
                     }
                 }

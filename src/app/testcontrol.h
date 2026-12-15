@@ -46,6 +46,8 @@ private:
     QJsonObject screenshotCommand(const QString &path);
     QJsonObject resizeCommand(int width, int height);
     QJsonObject wheelCommand(int dx, int dy, int count);
+    QJsonObject wheelRawCommand(int angleX, int angleY, int pixelX, int pixelY,
+                                int count, int phase);
     QJsonObject frameStatsCommand(int seconds);
     QJsonObject resetFrameStatsCommand();
     QJsonObject renderCommand(int count);

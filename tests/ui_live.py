@@ -111,7 +111,9 @@ class RilfinApp:
         self.proc = subprocess.Popen(
             [str(binary)], env=env, stdout=self.log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=True)
-        self.ctl = RilfinControl(self.proc.pid)
+        self.ctl = RilfinControl(
+            self.proc.pid,
+            socket_override=self.root / "run" / f"rilfin-test-{self.proc.pid}.sock")
         self.ctl.wait_until_ready(30)
         if not place_on_test_workspace(self.proc.pid):
             self._abort("could not move the rilfin-test window to workspace "
@@ -814,6 +816,53 @@ def scroll_section(app: RilfinApp) -> None:
         time.sleep(0.5)
         home_step = measure_home_step()
     check("home wheel step is 1.25 rows", 250 < home_step < 550, home_step)
+
+    def home_scroll() -> dict:
+        return app.ctl.state().get("homeScroll", {})
+
+    def reset_home_top() -> None:
+        app.ctl.send("wheel 0 100 40")
+        time.sleep(0.5)
+
+    reset_home_top()
+    before = home_scroll()
+    max_y = max(0.0, before.get("contentHeight", 0) - before.get("height", 0))
+    expected_burst = min(max_y - before.get("contentY", 0), home_step * 3)
+    app.ctl.send("wheel 0 -1 3")
+    time.sleep(0.5)
+    burst_delta = home_scroll().get("contentY", 0) - before.get("contentY", 0)
+    check("home wheel burst keeps all queued notches",
+          abs(burst_delta - expected_burst) < max(8.0, home_step * 0.1),
+          (burst_delta, expected_burst, max_y))
+
+    reset_home_top()
+    before = home_scroll()
+    app.ctl.send("wheelRaw 0 -120 0 -20 1 none")
+    time.sleep(0.4)
+    mixed_delta = home_scroll().get("contentY", 0) - before.get("contentY", 0)
+    check("mouse wheel uses angle delta when pixel delta is also present",
+          abs(mixed_delta - home_step) < max(8.0, home_step * 0.1),
+          (mixed_delta, home_step))
+
+    reset_home_top()
+    before = home_scroll()
+    app.ctl.send("wheelRaw 0 -60 0 0 2 none")
+    time.sleep(0.4)
+    fractional_delta = home_scroll().get("contentY", 0) - before.get("contentY", 0)
+    check("fractional wheel deltas accumulate",
+          abs(fractional_delta - home_step) < max(8.0, home_step * 0.1),
+          (fractional_delta, home_step))
+
+    reset_home_top()
+    before = home_scroll()
+    app.ctl.send("wheelRaw 0 -60 0 -80 1 update")
+    time.sleep(0.4)
+    touch_delta = home_scroll().get("contentY", 0) - before.get("contentY", 0)
+    check("touchpad pixel scroll stays pixel-precise", abs(touch_delta - 80) < 2,
+          touch_delta)
+
+    reset_home_top()
+    app.ctl.send("wheel 0 -1 1")
     time.sleep(0.5)
     app.shot("phase-m2-home-scroll.png")
 
@@ -844,6 +893,25 @@ def scroll_section(app: RilfinApp) -> None:
             time.sleep(0.5)
             grid_step = measure_grid_step()
         check("grid wheel step is half a poster row", 70 < grid_step < 250, grid_step)
+
+        app.ctl.send("wheel 0 100 40")
+        time.sleep(0.5)
+        grid_before = app.ctl.state().get("gridScroll", {})
+        grid_max = max(0.0, grid_before.get("contentHeight", 0)
+                       - grid_before.get("height", 0))
+        grid_expected = min(grid_max - grid_before.get("contentY", 0), grid_step * 3)
+        app.ctl.send("wheel 0 -1 3")
+        time.sleep(0.5)
+        grid_after = app.ctl.state().get("gridScroll", {})
+        grid_burst = grid_after.get("contentY", 0) - grid_before.get("contentY", 0)
+        check("grid wheel burst keeps all queued notches",
+              abs(grid_burst - grid_expected) < max(8.0, grid_step * 0.1),
+              (grid_burst, grid_expected, grid_max))
+
+        app.ctl.send("wheel 0 100 40")
+        time.sleep(0.5)
+        app.ctl.send("wheel 0 -1 1")
+        time.sleep(0.5)
         app.shot("phase-m2-scroll.png")
         app.ctl.resize(1920, 1080)
         time.sleep(1)
@@ -2533,7 +2601,7 @@ def memory_section(app: RilfinApp) -> None:
     state = app.ctl.state()
     cache = state.get("imageCache", {})
     memory = state.get("memory", {})
-    check("image cache limit is 4 MiB", cache.get("limitKb") == 4 * 1024,
+    check("image cache limit is 12 MiB", cache.get("limitKb") == 12 * 1024,
           cache.get("limitKb"))
     check("image cache stays within its limit",
           cache.get("costKb", 0) <= cache.get("limitKb", 0), cache)

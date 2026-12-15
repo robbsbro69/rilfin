@@ -8,6 +8,7 @@ No web engine, no Electron — just Qt Quick and mpv.
 ![Rilfin — Home](docs/screenshots/home.png)
 
 [![Get it on FlatPark](https://flatpark.org/badges/get-it-on-flatpark.svg)](https://flatpark.org/apps/io.github.robbsbro69.Rilfin)
+[![GitHub stars](https://img.shields.io/github/stars/robbsbro69/rilfin?style=social)](https://github.com/robbsbro69/rilfin)
 
 </div>
 
@@ -337,6 +338,13 @@ and roadmap.
 - [Catppuccin](https://catppuccin.com), [Tokyo Night](https://github.com/folke/tokyonight.nvim),
   [Gruvbox](https://github.com/morhetz/gruvbox), [Nord](https://www.nordtheme.com),
   [Rosé Pine](https://rosepinetheme.com) — colour palettes
+
+## Star and share
+
+Rilfin is a small independent project. If it's useful to you:
+
+- [Star it on GitHub](https://github.com/robbsbro69/rilfin)
+- Share it with other Jellyfin users: https://flatpark.org/apps/io.github.robbsbro69.Rilfin/
 
 ## License
 

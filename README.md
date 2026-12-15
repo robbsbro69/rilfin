@@ -9,6 +9,7 @@ No web engine, no Electron — just Qt Quick and mpv.
 
 [![Get it on FlatPark](https://flatpark.org/badges/get-it-on-flatpark.svg)](https://flatpark.org/apps/io.github.robbsbro69.Rilfin)
 [![GitHub stars](https://img.shields.io/github/stars/robbsbro69/rilfin?style=social)](https://github.com/robbsbro69/rilfin)
+[![Buy Me a Momo](https://img.shields.io/badge/Buy%20Me%20a%20Momo-support-orange)](https://buymemomo.com/robbsbro69)
 
 </div>
 
@@ -345,12 +346,6 @@ Rilfin is a small independent project. If it's useful to you:
 
 - [Star it on GitHub](https://github.com/robbsbro69/rilfin)
 - Share it with other Jellyfin users: https://flatpark.org/apps/io.github.robbsbro69.Rilfin/
-
-### Support Rilfin
-
-Rilfin is free software and stays free. If you'd like to say thanks:
-
-- [Buy me a momo](https://buymemomo.com/robbsbro69)
 
 ## License
 

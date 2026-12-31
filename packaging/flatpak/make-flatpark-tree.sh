@@ -41,7 +41,9 @@ rm -f "$tree/bin/mpv"
 # The tree must only contain what the KDE runtime lacks. If Qt or ffmpeg end up
 # here, the build linked against the wrong SDK/runtime and the payload is not
 # the small FlatPark one.
-for forbidden in "$tree"/lib/libQt6* "$tree"/lib/libavcodec* "$tree"/lib/libavformat*; do
+for forbidden in "$tree"/lib/libQt6* "$tree"/lib/libavcodec* "$tree"/lib/libavformat* \
+                 "$tree"/lib/libavutil* "$tree"/lib/libavfilter* "$tree"/lib/libavdevice* \
+                 "$tree"/lib/libswresample* "$tree"/lib/libswscale*; do
     [ -e "$forbidden" ] || continue
     echo "tree unexpectedly bundles runtime libraries: $forbidden" >&2
     exit 1

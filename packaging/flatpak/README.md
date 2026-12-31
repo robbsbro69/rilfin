@@ -1,7 +1,7 @@
 # Rilfin Flatpak build
 
 `io.github.robbsbro69.Rilfin.yml` is the source-built Flatpak: Qt comes from the
-shared `org.kde.Platform` 6.11 runtime, while libmpv, mpvqt, libass, libplacebo,
+shared `org.kde.Platform` 6.12 runtime, while libmpv, mpvqt, libass, libplacebo,
 libXpresent and uchardet are built here because the runtime does not ship them.
 
 Build and install it into a throwaway Flatpak user installation:
@@ -9,7 +9,7 @@ Build and install it into a throwaway Flatpak user installation:
 ```bash
 export FLATPAK_USER_DIR=/tmp/opencode/flatpak-kde
 flatpak --user remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak --user install -y flathub org.kde.Platform/x86_64/6.11 org.kde.Sdk/x86_64/6.11
+flatpak --user install -y flathub org.kde.Platform/x86_64/6.12 org.kde.Sdk/x86_64/6.12
 flatpak-builder --user --install --force-clean \
   --state-dir=/tmp/opencode/flatpak-kde-state \
   /tmp/opencode/flatpak-build packaging/flatpak/io.github.robbsbro69.Rilfin.yml

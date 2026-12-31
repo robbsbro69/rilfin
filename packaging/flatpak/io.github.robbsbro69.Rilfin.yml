@@ -1,6 +1,6 @@
 app-id: io.github.robbsbro69.Rilfin
 runtime: org.kde.Platform
-runtime-version: "6.11"
+runtime-version: "6.12"
 sdk: org.kde.Sdk
 command: rilfin
 rename-desktop-file: rilfin.desktop
@@ -58,8 +58,8 @@ modules:
       - /share/mpv
     sources:
       - type: archive
-        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.41.0.tar.gz
-        sha256: ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
+        sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
     modules:
       - name: libplacebo
         buildsystem: meson
@@ -109,8 +109,8 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
     sources:
       - type: archive
-        url: https://download.kde.org/stable/mpvqt/mpvqt-1.1.1.tar.xz
-        sha256: bdd1ea69338cf3017f628a886218b8c185ca24e8257f03207a3cf1bbb51e3d32
+        url: https://download.kde.org/stable/mpvqt/mpvqt-1.2.1.tar.xz
+        sha256: 6ff5f56a0edd8248073446e5cc038f47d4b17c46b6af43cf438123d0ac911189
 
   - name: rilfin
     buildsystem: cmake-ninja

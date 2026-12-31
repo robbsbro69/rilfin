@@ -2170,6 +2170,11 @@ void PlaybackController::onEndFile(const QString &reason)
     if (m_stopping || !m_active) {
         return;
     }
+    // A stop issued while switching items or quality can deliver its end-file
+    // event after the next item has already started loading.
+    if (m_loading && reason != QStringLiteral("error")) {
+        return;
+    }
 
     stopProgressReporting();
 
@@ -2444,7 +2449,13 @@ void PlaybackController::addExternalSubtitleStream(const Stream &stream, bool se
     if (!m_video) {
         return;
     }
-    QString deliveryPath = stream.deliveryUrl;
+    QString deliveryPath;
+    if (!stream.deliveryUrl.isEmpty()) {
+        // Jellyfin can include ?ApiKey=... in DeliveryUrl. Keep only the path;
+        // authentication goes through mpv's http-header-fields and tokens must
+        // never reach stream URLs or mpv's command error logs.
+        deliveryPath = QUrl(stream.deliveryUrl).path();
+    }
     if (deliveryPath.isEmpty() && stream.index >= 0) {
         const QString mediaSourceId = m_source.mediaSourceId.isEmpty()
             ? m_itemId : m_source.mediaSourceId;
